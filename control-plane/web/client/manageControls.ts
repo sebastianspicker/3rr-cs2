@@ -100,7 +100,7 @@ export function initMatchSettings(serverId: string): void {
   bindToggle(serverId, 'autokick', 'autokick-toggle', 'AutoKick');
 }
 
-export function initPracticeControls(serverId: string): void {
+function bindPracticeToggles(serverId: string): void {
   // Toggles
   bindToggle(serverId, 'cheats', 'cheats-toggle', 'Cheats');
   bindToggle(serverId, 'free_armor', 'free-armor-toggle', 'Free Armor');
@@ -125,7 +125,9 @@ export function initPracticeControls(serverId: string): void {
       );
     });
   });
+}
 
+function bindPracticePresets(serverId: string): void {
   // Presets
   bindPreset(serverId, {
     values: [0, 1, 2],
@@ -169,7 +171,9 @@ export function initPracticeControls(serverId: string): void {
     idPrefix: 'buytime_',
     label: 'Buy time',
   });
+}
 
+function bindPracticeButtons(serverId: string): void {
   // Per-team bot controls
   const botCmds: Array<{ id: string; endpoint: string }> = [
     { id: 'bot_add_ct', endpoint: '/api/bot-add-ct' },
@@ -228,6 +232,12 @@ export function initPracticeControls(serverId: string): void {
   });
 }
 
+export function initPracticeControls(serverId: string): void {
+  bindPracticeToggles(serverId);
+  bindPracticePresets(serverId);
+  bindPracticeButtons(serverId);
+}
+
 export function initScrimControls(serverId: string): void {
   let currentOtMaxrounds = 6;
   bindPreset(serverId, {
@@ -275,59 +285,59 @@ export function initScrimControls(serverId: string): void {
   });
 }
 
+const CONFIRM_ACTIONS: Array<{ id: string; endpoint: string; prompt: string; fallback: string }> = [
+  {
+    id: 'pause_game',
+    endpoint: '/api/pause',
+    prompt: 'Pause the game?',
+    fallback: 'Pause failed.',
+  },
+  {
+    id: 'unpause_game',
+    endpoint: '/api/unpause',
+    prompt: 'Unpause the game?',
+    fallback: 'Unpause failed.',
+  },
+  {
+    id: 'restart_game',
+    endpoint: '/api/restart',
+    prompt: 'Restart the game?',
+    fallback: 'Restart failed.',
+  },
+  {
+    id: 'start_warmup',
+    endpoint: '/api/start-warmup',
+    prompt: 'Start warmup?',
+    fallback: 'Warmup failed.',
+  },
+  {
+    id: 'knife_start',
+    endpoint: '/api/start-knife',
+    prompt: 'Start knife round?',
+    fallback: 'Knife start failed.',
+  },
+  {
+    id: 'swap_team',
+    endpoint: '/api/swap-team',
+    prompt: 'Swap teams?',
+    fallback: 'Swap teams failed.',
+  },
+  {
+    id: 'matchzy_match',
+    endpoint: '/api/matchzy-match',
+    prompt: 'Start match via MatchZy?',
+    fallback: 'Start match failed.',
+  },
+  {
+    id: 'matchzy_abort',
+    endpoint: '/api/matchzy-abort',
+    prompt: 'Abort the current match?',
+    fallback: 'Abort failed.',
+  },
+];
+
 export function initConfirmActions(serverId: string): void {
-  const confirmActions: Array<{ id: string; endpoint: string; prompt: string; fallback: string }> =
-    [
-      {
-        id: 'pause_game',
-        endpoint: '/api/pause',
-        prompt: 'Pause the game?',
-        fallback: 'Pause failed.',
-      },
-      {
-        id: 'unpause_game',
-        endpoint: '/api/unpause',
-        prompt: 'Unpause the game?',
-        fallback: 'Unpause failed.',
-      },
-      {
-        id: 'restart_game',
-        endpoint: '/api/restart',
-        prompt: 'Restart the game?',
-        fallback: 'Restart failed.',
-      },
-      {
-        id: 'start_warmup',
-        endpoint: '/api/start-warmup',
-        prompt: 'Start warmup?',
-        fallback: 'Warmup failed.',
-      },
-      {
-        id: 'knife_start',
-        endpoint: '/api/start-knife',
-        prompt: 'Start knife round?',
-        fallback: 'Knife start failed.',
-      },
-      {
-        id: 'swap_team',
-        endpoint: '/api/swap-team',
-        prompt: 'Swap teams?',
-        fallback: 'Swap teams failed.',
-      },
-      {
-        id: 'matchzy_match',
-        endpoint: '/api/matchzy-match',
-        prompt: 'Start match via MatchZy?',
-        fallback: 'Start match failed.',
-      },
-      {
-        id: 'matchzy_abort',
-        endpoint: '/api/matchzy-abort',
-        prompt: 'Abort the current match?',
-        fallback: 'Abort failed.',
-      },
-    ];
-  confirmActions.forEach(({ id, endpoint, prompt: msg, fallback }) => {
+  CONFIRM_ACTIONS.forEach(({ id, endpoint, prompt: msg, fallback }) => {
     on(`#${id}`, 'click', (event) => {
       const button = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
       void showConfirm(msg).then((confirmed) => {

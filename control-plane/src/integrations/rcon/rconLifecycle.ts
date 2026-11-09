@@ -68,7 +68,14 @@ export class RconConnectionLifecycle {
       positiveInt(options.forceDisconnectTimeoutMs, limits.RCON_FORCE_DISCONNECT_TIMEOUT_MS),
       (serverId) => this.observations?.invalidateServer(serverId)
     );
-    this.commands = new RconCommandExecutor({
+    this.commands = this.createCommandExecutor(options);
+    this.observations = this.createObservationCache();
+    this.heartbeat = this.createHeartbeat(options);
+    this.readyPromise = this.init();
+  }
+
+  private createCommandExecutor(options: RconManagerOptions): RconCommandExecutor {
+    return new RconCommandExecutor({
       sockets: this.sockets,
       commandTimeoutMs: this.commandTimeoutMs,
       maxQueuedPerServer: validatedManagerOption(
@@ -85,7 +92,10 @@ export class RconConnectionLifecycle {
         this.getCommandConnection(serverId, executionOptions),
       invalidate: (serverId) => this.observations.invalidateServer(serverId),
     });
-    this.observations = new RconObservationCache(
+  }
+
+  private createObservationCache(): RconObservationCache {
+    return new RconObservationCache(
       (serverId, command, deadlineAt, signal, markSent) =>
         this.commands.execute(
           serverId,
@@ -96,7 +106,10 @@ export class RconConnectionLifecycle {
       () => this.createDeadline(),
       limits.OBSERVATION_CACHE_TTL_MS
     );
-    this.heartbeat = new RconHeartbeatSupervisor(this.sockets, this.commands, {
+  }
+
+  private createHeartbeat(options: RconManagerOptions): RconHeartbeatSupervisor {
+    return new RconHeartbeatSupervisor(this.sockets, this.commands, {
       intervalMs: positiveInt(options.heartbeatIntervalMs, limits.HEARTBEAT_INTERVAL_MS),
       maxIntervalMs: positiveInt(options.maxHeartbeatIntervalMs, limits.MAX_HEARTBEAT_INTERVAL_MS),
       timeoutMs: positiveInt(options.heartbeatTimeoutMs, limits.HEARTBEAT_TIMEOUT_MS),
@@ -106,7 +119,6 @@ export class RconConnectionLifecycle {
       reconnect: (serverId, server, executionOptions) =>
         this.reconnect(serverId, server, executionOptions),
     });
-    this.readyPromise = this.init();
   }
 
   getInitSummary(): RconInitSummary {

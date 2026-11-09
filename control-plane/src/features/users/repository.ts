@@ -13,17 +13,7 @@ export interface UserDeletionResult {
   deletedServerIds: number[];
 }
 
-export function createUsersRepository(db: Database.Database) {
-  const selectAccessibleServersStmt = db.prepare(
-    selectAccessibleServersSql('s.id, s.serverIP, s.serverPort', true)
-  );
-  const selectAccessibleServerStmt = db.prepare(selectAccessibleServerSql('s.id'));
-  const insertUserStmt = db.prepare(
-    `INSERT INTO users (username, password, is_admin) VALUES (?, ?, 0)`
-  );
-  const insertServerAccessStmt = db.prepare(
-    `INSERT OR IGNORE INTO server_access (user_id, server_id) VALUES (?, ?)`
-  );
+function createUserDeletion(db: Database.Database) {
   const selectExclusivelyAccessibleServerIdsStmt = db.prepare(`
   SELECT sa.server_id AS id
     FROM server_access sa
@@ -42,10 +32,6 @@ export function createUsersRepository(db: Database.Database) {
    WHERE id = ?
      AND NOT EXISTS (SELECT 1 FROM server_access WHERE server_id = ?)
 `);
-  const selectPasswordStmt = db.prepare(`SELECT password FROM users WHERE id = ?`);
-  const updatePasswordStmt = db.prepare(`UPDATE users SET password = ? WHERE id = ?`);
-  const selectUserIdByUsernameStmt = db.prepare(`SELECT id FROM users WHERE username = ?`);
-  const listUsersStmt = db.prepare(`SELECT id, username, is_admin FROM users ORDER BY id`);
 
   const deleteUserAndExclusiveServersTransaction = db.transaction(
     (userId: number): UserDeletionResult => {
@@ -65,6 +51,29 @@ export function createUsersRepository(db: Database.Database) {
       return { userDeleted: true, deletedServerIds };
     }
   );
+
+  function deleteUserAndExclusiveServers(userId: number): UserDeletionResult {
+    return deleteUserAndExclusiveServersTransaction(userId);
+  }
+
+  return { deleteUserAndExclusiveServers };
+}
+
+export function createUsersRepository(db: Database.Database) {
+  const selectAccessibleServersStmt = db.prepare(
+    selectAccessibleServersSql('s.id, s.serverIP, s.serverPort', true)
+  );
+  const selectAccessibleServerStmt = db.prepare(selectAccessibleServerSql('s.id'));
+  const insertUserStmt = db.prepare(
+    `INSERT INTO users (username, password, is_admin) VALUES (?, ?, 0)`
+  );
+  const insertServerAccessStmt = db.prepare(
+    `INSERT OR IGNORE INTO server_access (user_id, server_id) VALUES (?, ?)`
+  );
+  const selectPasswordStmt = db.prepare(`SELECT password FROM users WHERE id = ?`);
+  const updatePasswordStmt = db.prepare(`UPDATE users SET password = ? WHERE id = ?`);
+  const selectUserIdByUsernameStmt = db.prepare(`SELECT id FROM users WHERE username = ?`);
+  const listUsersStmt = db.prepare(`SELECT id, username, is_admin FROM users ORDER BY id`);
 
   function getAccessibleServers(userId: number | undefined): AccessibleServer[] {
     return selectAccessibleServersStmt.all(userId) as AccessibleServer[];
@@ -100,10 +109,6 @@ export function createUsersRepository(db: Database.Database) {
     })();
   }
 
-  function deleteUserAndExclusiveServers(userId: number): UserDeletionResult {
-    return deleteUserAndExclusiveServersTransaction(userId);
-  }
-
   function listUsers(): { id: number; username: string; is_admin: number }[] {
     return listUsersStmt.all() as { id: number; username: string; is_admin: number }[];
   }
@@ -115,7 +120,7 @@ export function createUsersRepository(db: Database.Database) {
     userNameExists,
     initialServerAccessIsValid,
     createUser,
-    deleteUserAndExclusiveServers,
+    ...createUserDeletion(db),
     listUsers,
   };
 }

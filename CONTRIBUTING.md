@@ -57,6 +57,19 @@ tracked executable file modes match `scripts/executable-files.txt`. If you
 cannot run a required check, include the command and the reason in your pull
 request. A skipped deployment check still needs to pass before release.
 
+### Codacy metrics
+
+Fix Codacy's function-level findings: a function above cyclomatic complexity 15
+or 50 lines of code is a real smell. Don't split files only to lower Codacy's
+"complex files" share. Codacy counts a file as complex when the complexity of
+all its functions adds up to more than 20, so most of our modules count as
+complex even though they are already short (about 80–400 lines) and cohesive.
+Getting that share under 5% would mean breaking about 24 modules into some 70
+fragments, which makes the code worse. The share sits at about 15% on purpose.
+For the same reason `design-preview/preview.js` stays above Codacy's 500-line
+file limit: the demo ships as one script, and `design-preview/verify.mjs`
+enforces that.
+
 ## Automation policy
 
 General CI builds automatically only for pull requests authored by

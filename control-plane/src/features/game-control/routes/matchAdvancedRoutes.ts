@@ -26,15 +26,14 @@ const KnownMapGroupBodySchema = MapGroupBodySchema.refine(
   { error: (issue) => `Unknown map group: ${(issue.input as { group: string }).group}` }
 );
 
-export function createMatchAdvancedRoutes(
-  rcon: RconManager,
+type GameRouteFactories = ReturnType<typeof createGameRouteFactories>;
+
+function registerMatchzyFlowRoutes(
+  router: express.Router,
   isAuthenticated: RequestHandler,
-  access: ServerAccess
-): express.Router {
-  const router = express.Router();
-  const { requireAuthorizedServerId } = access;
-  const { makeBodyCmdRoute, makeSequenceRoute, makeSimpleCmdRoute, runGameCmdSequence } =
-    createGameRouteFactories(rcon, access);
+  factories: GameRouteFactories
+): void {
+  const { makeSequenceRoute, makeSimpleCmdRoute } = factories;
 
   router.post(
     '/api/matchzy-match',
@@ -64,6 +63,14 @@ export function createMatchAdvancedRoutes(
     isAuthenticated,
     makeSimpleCmdRoute('matchzy-playout', 'css_matchzy_playout', 'MatchZy playout command sent.')
   );
+}
+
+function registerMatchzyOptionRoutes(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  const { makeBodyCmdRoute, makeSequenceRoute } = factories;
 
   router.post(
     '/api/matchzy-readyrequired',
@@ -98,6 +105,16 @@ export function createMatchAdvancedRoutes(
       ({ side }) => `Coach command sent for ${side.toUpperCase()}.`
     )
   );
+}
+
+function registerMatchFileRoute(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  access: ServerAccess,
+  factories: GameRouteFactories
+): void {
+  const { requireAuthorizedServerId } = access;
+  const { runGameCmdSequence } = factories;
 
   router.post('/api/matchzy-load-match-file', isAuthenticated, routeRateLimit, async (req, res) => {
     try {
@@ -126,6 +143,14 @@ export function createMatchAdvancedRoutes(
       return;
     }
   });
+}
+
+function registerPlayerRoutes(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  const { makeBodyCmdRoute } = factories;
 
   router.post(
     '/api/player-kick',
@@ -162,6 +187,14 @@ export function createMatchAdvancedRoutes(
       ({ steamid }) => `Unmute command sent for player ${steamid}.`
     )
   );
+}
+
+function registerWorkshopMapRoutes(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  const { makeBodyCmdRoute } = factories;
 
   router.post(
     '/api/workshop-map',
@@ -198,6 +231,19 @@ export function createMatchAdvancedRoutes(
       ({ collection_id }) => `Workshop collection load command sent for ${collection_id}.`
     )
   );
+}
 
+export function createMatchAdvancedRoutes(
+  rcon: RconManager,
+  isAuthenticated: RequestHandler,
+  access: ServerAccess
+): express.Router {
+  const router = express.Router();
+  const factories = createGameRouteFactories(rcon, access);
+  registerMatchzyFlowRoutes(router, isAuthenticated, factories);
+  registerMatchzyOptionRoutes(router, isAuthenticated, factories);
+  registerMatchFileRoute(router, isAuthenticated, access, factories);
+  registerPlayerRoutes(router, isAuthenticated, factories);
+  registerWorkshopMapRoutes(router, isAuthenticated, factories);
   return router;
 }

@@ -125,6 +125,56 @@ async function fetchLivePlayerCount(
     });
 }
 
+function createEmptyFleetNotice(): HTMLElement {
+  const empty = document.createElement('div');
+  empty.className = 'alert alert-secondary';
+  empty.innerHTML = 'No servers configured yet. <a href="/add-server">Add a server</a> to begin.';
+  return empty;
+}
+
+async function updateLivePlayerCounts(
+  list: HTMLElement,
+  servers: ServerListItem[],
+  refresh: boolean,
+  generation: number
+): Promise<void> {
+  const pending = servers.filter(isServerOnline);
+  const expectedCounts = pending.length;
+  const playerCounts: number[] = [];
+  await Promise.all(
+    Array.from({ length: Math.min(4, pending.length) }, async () => {
+      for (let server = pending.shift(); server; server = pending.shift()) {
+        const count = await fetchLivePlayerCount(list, server, refresh, generation);
+        if (count !== null) playerCounts.push(count);
+      }
+    })
+  );
+  if (generation !== loadGeneration) return;
+  const total = playerCounts.reduce((sum, count) => sum + count, 0);
+  setFleetStat(
+    'fleet-players',
+    !playerCounts.length
+      ? 'Unavailable'
+      : playerCounts.length < expectedCounts
+        ? `${total} observed · partial`
+        : String(total)
+  );
+}
+
+function showFleetLoadError(list: HTMLElement, refresh: boolean): void {
+  renderRailLoadError(() => {
+    void fetchServers(refresh);
+  });
+  if (hasFleetResults) {
+    showToast('Fleet refresh failed. Current results remain visible.', 'error');
+  } else {
+    fleetServerCount = 0;
+    registerServerChoices([]);
+    renderLoadError(list);
+    applyFleetFilters();
+  }
+}
+
 async function loadFleet(refresh: boolean): Promise<void> {
   const list = document.getElementById('serverList');
   if (!list) return;
@@ -145,11 +195,7 @@ async function loadFleet(refresh: boolean): Promise<void> {
     hasFleetResults = servers.length > 0;
     if (!servers.length) {
       registerServerChoices([]);
-      const empty = document.createElement('div');
-      empty.className = 'alert alert-secondary';
-      empty.innerHTML =
-        'No servers configured yet. <a href="/add-server">Add a server</a> to begin.';
-      list.appendChild(empty);
+      list.appendChild(createEmptyFleetNotice());
       applyFleetFilters();
       return;
     }
@@ -159,40 +205,10 @@ async function loadFleet(refresh: boolean): Promise<void> {
     registerServerChoices(servers);
     applyFleetFilters();
 
-    const pending = servers.filter(isServerOnline);
-    const expectedCounts = pending.length;
-    const playerCounts: number[] = [];
-    await Promise.all(
-      Array.from({ length: Math.min(4, pending.length) }, async () => {
-        for (let server = pending.shift(); server; server = pending.shift()) {
-          const count = await fetchLivePlayerCount(list, server, refresh, generation);
-          if (count !== null) playerCounts.push(count);
-        }
-      })
-    );
-    if (generation !== loadGeneration) return;
-    const total = playerCounts.reduce((sum, count) => sum + count, 0);
-    setFleetStat(
-      'fleet-players',
-      !playerCounts.length
-        ? 'Unavailable'
-        : playerCounts.length < expectedCounts
-          ? `${total} observed · partial`
-          : String(total)
-    );
+    await updateLivePlayerCounts(list, servers, refresh, generation);
   } catch {
     if (generation !== loadGeneration) return;
-    renderRailLoadError(() => {
-      void fetchServers(refresh);
-    });
-    if (hasFleetResults) {
-      showToast('Fleet refresh failed. Current results remain visible.', 'error');
-    } else {
-      fleetServerCount = 0;
-      registerServerChoices([]);
-      renderLoadError(list);
-      applyFleetFilters();
-    }
+    showFleetLoadError(list, refresh);
   } finally {
     if (generation === loadGeneration) list.setAttribute('aria-busy', 'false');
   }

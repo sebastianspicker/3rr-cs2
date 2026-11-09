@@ -1,5 +1,12 @@
 /** Local setup intent and explicit observation; never treats command acceptance as live state. */
-import { el, formatObserved, setMessage, setText, type LiveStatusResponse } from './manageShared';
+import {
+  el,
+  formatObserved,
+  setHidden,
+  setMessage,
+  setText,
+  type LiveStatusResponse,
+} from './manageShared';
 
 export interface SessionSetup {
   server_id: string;
@@ -112,10 +119,8 @@ export function showSessionResult(payload: SessionSetup, error?: string): void {
   setText('session-result-players', 'Unknown');
   setText('session-observation-state', 'Awaiting a new observation');
   setText('session-observation-label', 'Previous observation');
-  const pending = el('#session-pending-result');
-  const observed = el('#session-observed-result');
-  if (pending) pending.hidden = false;
-  if (observed) observed.hidden = true;
+  setHidden('session-pending-result', false);
+  setHidden('session-observed-result', true);
   const step = el<HTMLButtonElement>('#session-step-result');
   if (step) step.disabled = false;
   const check = el<HTMLButtonElement>('#session-check-map');
@@ -123,11 +128,61 @@ export function showSessionResult(payload: SessionSetup, error?: string): void {
     check.textContent = 'Check live map';
     check.className = 'btn btn-primary';
   }
-  const back = el('#session-edit-setup');
-  if (back) back.hidden = false;
-  const done = el('#session-return');
-  if (done) done.hidden = true;
+  setHidden('session-edit-setup', false);
+  setHidden('session-return', true);
   showResult(true);
+}
+
+function renderObservation(data: LiveStatusResponse, selection: SessionSetup): void {
+  const observed = Boolean(data.map && data.observed_at);
+  const matches = observed && observedMapMatches(data.map, selection.selectedMap);
+  setText(
+    'session-result-heading',
+    matches ? 'Requested map observed' : 'Requested map not confirmed'
+  );
+  setText(
+    'session-result-description',
+    observed
+      ? `The server reported ${data.map} at ${formatObserved(data.observed_at)}.`
+      : 'The server did not report a map. The requested setup remains unverified.'
+  );
+  setText('session-observed-map', data.map ?? 'Not reported');
+  setText('session-observed-players', playerObservation(data));
+  setText('session-comparison-observed', `Observed · ${formatObserved(data.observed_at)}`);
+  setText('session-observation-label', 'Observed');
+  setHidden('session-pending-result', true);
+  setHidden('session-observed-result', false);
+  el('#session-result-heading')?.classList.toggle('session-map-matched', matches);
+  const setupWarning = setupFailed
+    ? 'The setup request failed. A matching map does not confirm the other commands.'
+    : '';
+  setMessage('session-result-error', [setupWarning, data.error].filter(Boolean).join(' ') || null);
+  setHidden('session-return', !matches || setupFailed);
+  setHidden('session-edit-setup', matches && !setupFailed);
+  setText(
+    'session-result-status',
+    matches
+      ? 'Requested map observed. Mode and team names remain unverified.'
+      : 'Map not confirmed. Setup has not been sent again.'
+  );
+  el('#session-result-heading')?.focus();
+}
+
+function renderObservationFailure(error: unknown): void {
+  setMessage(
+    'session-result-error',
+    error instanceof Error ? error.message : 'Observation unavailable.'
+  );
+  setText('session-result-heading', 'Observation unavailable');
+  el('#session-result-heading')?.classList.remove('session-map-matched');
+  setText(
+    'session-result-description',
+    'The latest check failed. Previous observations may be stale.'
+  );
+  setText('session-comparison-observed', 'Previous observation');
+  setHidden('session-return', true);
+  setHidden('session-edit-setup', false);
+  setText('session-result-status', 'Observation failed. Setup has not been sent again.');
 }
 
 async function checkMap(): Promise<void> {
@@ -147,67 +202,9 @@ async function checkMap(): Promise<void> {
     const data = await refreshStatus();
     if (requestGeneration !== submissionGeneration) return;
     if (!data) throw new Error('The observation could not be completed. Refresh to check again.');
-    const observed = Boolean(data.map && data.observed_at);
-    const matches = observed && observedMapMatches(data.map, selection.selectedMap);
-    setText(
-      'session-result-heading',
-      matches ? 'Requested map observed' : 'Requested map not confirmed'
-    );
-    setText(
-      'session-result-description',
-      observed
-        ? `The server reported ${data.map} at ${formatObserved(data.observed_at)}.`
-        : 'The server did not report a map. The requested setup remains unverified.'
-    );
-    setText('session-observed-map', data.map ?? 'Not reported');
-    setText('session-observed-players', playerObservation(data));
-    setText('session-comparison-observed', `Observed · ${formatObserved(data.observed_at)}`);
-    setText('session-observation-label', 'Observed');
-    const pending = el('#session-pending-result');
-    const result = el('#session-observed-result');
-    if (pending) pending.hidden = true;
-    if (result) result.hidden = false;
-    el('#session-result-heading')?.classList.toggle('session-map-matched', matches);
-    setMessage(
-      'session-result-error',
-      [
-        setupFailed
-          ? 'The setup request failed. A matching map does not confirm the other commands.'
-          : '',
-        data.error ?? '',
-      ]
-        .filter(Boolean)
-        .join(' ') || null
-    );
-    const done = el('#session-return');
-    if (done) done.hidden = !matches || setupFailed;
-    const back = el('#session-edit-setup');
-    if (back) back.hidden = matches && !setupFailed;
-    setText(
-      'session-result-status',
-      matches
-        ? 'Requested map observed. Mode and team names remain unverified.'
-        : 'Map not confirmed. Setup has not been sent again.'
-    );
-    el('#session-result-heading')?.focus();
+    renderObservation(data, selection);
   } catch (error) {
-    if (requestGeneration !== submissionGeneration) return;
-    setMessage(
-      'session-result-error',
-      error instanceof Error ? error.message : 'Observation unavailable.'
-    );
-    setText('session-result-heading', 'Observation unavailable');
-    el('#session-result-heading')?.classList.remove('session-map-matched');
-    setText(
-      'session-result-description',
-      'The latest check failed. Previous observations may be stale.'
-    );
-    setText('session-comparison-observed', 'Previous observation');
-    const done = el('#session-return');
-    if (done) done.hidden = true;
-    const back = el('#session-edit-setup');
-    if (back) back.hidden = false;
-    setText('session-result-status', 'Observation failed. Setup has not been sent again.');
+    if (requestGeneration === submissionGeneration) renderObservationFailure(error);
   } finally {
     checking = false;
     if (doneButton) doneButton.disabled = false;

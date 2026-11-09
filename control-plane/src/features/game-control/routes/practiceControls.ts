@@ -23,16 +23,12 @@ const GiveWeaponBodySchema = z.object(
   { error: GIVE_WEAPON_ERROR }
 );
 
-export function registerPracticeControls(
+type GameRouteFactories = ReturnType<typeof createGameRouteFactories>;
+
+function registerPracticeToggles(
   router: Router,
   isAuthenticated: RequestHandler,
-  {
-    makeBodyCmdRoute,
-    makeFixedTemplateSequenceRoute,
-    makePresetRoute,
-    makeSimpleCmdRoute,
-    makeToggleRoute,
-  }: ReturnType<typeof createGameRouteFactories>
+  { makeToggleRoute }: GameRouteFactories
 ): void {
   router.post('/api/cheats-toggle', isAuthenticated, makeToggleRoute('cheats-toggle', 'sv_cheats'));
   router.post(
@@ -59,7 +55,13 @@ export function registerPracticeControls(
     isAuthenticated,
     makeToggleRoute('show-impacts-toggle', 'sv_showimpacts')
   );
+}
 
+function registerRespawnRoute(
+  router: Router,
+  isAuthenticated: RequestHandler,
+  { makeFixedTemplateSequenceRoute }: GameRouteFactories
+): void {
   router.post(
     '/api/respawn-toggle',
     isAuthenticated,
@@ -75,7 +77,13 @@ export function registerPracticeControls(
       successMessage: (value) => `Respawn command sequence sent with value ${value}.`,
     })
   );
+}
 
+function registerPracticeValueRoutes(
+  router: Router,
+  isAuthenticated: RequestHandler,
+  { makeFixedTemplateSequenceRoute, makePresetRoute }: GameRouteFactories
+): void {
   router.post(
     '/api/infinite-ammo-toggle',
     isAuthenticated,
@@ -102,7 +110,13 @@ export function registerPracticeControls(
       successMessage: (value) => `Start money command sequence sent with value ${value}.`,
     })
   );
+}
 
+function registerBotDifficultyAndRoundTimeRoutes(
+  router: Router,
+  isAuthenticated: RequestHandler,
+  { makeFixedTemplateSequenceRoute, makePresetRoute }: GameRouteFactories
+): void {
   router.post(
     '/api/bot-difficulty',
     isAuthenticated,
@@ -121,7 +135,13 @@ export function registerPracticeControls(
       successMessage: (value) => `Round time command sequence sent with value ${value} min.`,
     })
   );
+}
 
+function registerPracticeBotRoutes(
+  router: Router,
+  isAuthenticated: RequestHandler,
+  { makeBodyCmdRoute, makeSimpleCmdRoute }: GameRouteFactories
+): void {
   router.post(
     '/api/bot-add-ct',
     isAuthenticated,
@@ -154,4 +174,16 @@ export function registerPracticeControls(
       ({ weapon }) => `Give ${weapon} command sent.`
     )
   );
+}
+
+export function registerPracticeControls(
+  router: Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  registerPracticeToggles(router, isAuthenticated, factories);
+  registerRespawnRoute(router, isAuthenticated, factories);
+  registerPracticeValueRoutes(router, isAuthenticated, factories);
+  registerBotDifficultyAndRoundTimeRoutes(router, isAuthenticated, factories);
+  registerPracticeBotRoutes(router, isAuthenticated, factories);
 }

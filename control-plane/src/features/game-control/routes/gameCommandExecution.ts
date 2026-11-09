@@ -39,32 +39,36 @@ export class RconCommandSequenceError extends Error {
   }
 }
 
+function sendSequenceError(res: Response, err: RconCommandSequenceError): void {
+  // A stored-credential failure keeps its operator guidance; the sequence fields still say what ran.
+  const credentialError =
+    err.executionError?.cause instanceof RconSecretDecryptError
+      ? err.executionError.cause
+      : undefined;
+  res.status(credentialError ? 500 : (err.executionError?.statusCode ?? 500)).json({
+    ...(err.executionError
+      ? { outcome: err.executionError.outcome, code: err.executionError.name }
+      : {}),
+    error: credentialError
+      ? RCON_CREDENTIAL_STORAGE_ERROR
+      : err.partial
+        ? 'RCON command sequence failed after earlier commands were applied; server may be partially updated'
+        : err.executionError?.outcome === 'unknown'
+          ? 'RCON command sequence failed; the dispatched command outcome is uncertain'
+          : 'RCON command sequence failed before any commands were applied',
+    ...(credentialError ? { credential_error: credentialError.kind } : {}),
+    partial: err.partial,
+    applied_commands: err.appliedCommands,
+    failed_command: err.failedCommand,
+    failed_command_index: err.failedCommandIndex,
+    failure_reason: err.failureReason,
+  });
+}
+
 export function sendGameRouteError(res: Response, err: unknown, tag = 'game'): void {
   logger.error({ err, tag }, `[${tag}] Error`);
   if (err instanceof RconCommandSequenceError) {
-    // A stored-credential failure keeps its operator guidance; the sequence fields still say what ran.
-    const credentialError =
-      err.executionError?.cause instanceof RconSecretDecryptError
-        ? err.executionError.cause
-        : undefined;
-    res.status(credentialError ? 500 : (err.executionError?.statusCode ?? 500)).json({
-      ...(err.executionError
-        ? { outcome: err.executionError.outcome, code: err.executionError.name }
-        : {}),
-      error: credentialError
-        ? RCON_CREDENTIAL_STORAGE_ERROR
-        : err.partial
-          ? 'RCON command sequence failed after earlier commands were applied; server may be partially updated'
-          : err.executionError?.outcome === 'unknown'
-            ? 'RCON command sequence failed; the dispatched command outcome is uncertain'
-            : 'RCON command sequence failed before any commands were applied',
-      ...(credentialError ? { credential_error: credentialError.kind } : {}),
-      partial: err.partial,
-      applied_commands: err.appliedCommands,
-      failed_command: err.failedCommand,
-      failed_command_index: err.failedCommandIndex,
-      failure_reason: err.failureReason,
-    });
+    sendSequenceError(res, err);
     return;
   }
   if (err instanceof RconExecutionError && err.cause instanceof RconSecretDecryptError) {

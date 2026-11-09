@@ -76,6 +76,11 @@ export function setText(id: string, value: string): void {
   if (node) node.textContent = value;
 }
 
+export function setHidden(id: string, hidden: boolean): void {
+  const node = document.getElementById(id);
+  if (node) node.hidden = hidden;
+}
+
 export function setMessage(id: string, message: string | null): void {
   const node = el<HTMLElement>(`#${id}`);
   if (!node) return;

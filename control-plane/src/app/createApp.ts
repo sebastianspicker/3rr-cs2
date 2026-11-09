@@ -33,12 +33,14 @@ function bodyParserClientError(error: unknown): { type: string; status: number }
   };
 }
 
-export function createPanelApp(
+type PanelDependencies = { db: Database.Database; rcon: RconManager; redisClient: RedisClient };
+
+function configureBaseMiddleware(
+  app: express.Express,
   nodeEnv: string,
   packageRoot: string,
-  dependencies: { db: Database.Database; rcon: RconManager; redisClient: RedisClient }
-): express.Express {
-  const app = express();
+  dependencies: PanelDependencies
+): void {
   app.disable('x-powered-by');
   const bodyLimit = '512kb';
   app.use(express.json({ limit: bodyLimit }));
@@ -52,6 +54,9 @@ export function createPanelApp(
   });
   app.set('view engine', 'ejs');
   app.set('views', path.join(packageRoot, 'web', 'views'));
+}
+
+function registerFeatureRouters(app: express.Express, dependencies: PanelDependencies): void {
   const { isAuthenticated, requireAdmin } = createAuthentication(dependencies.db);
   app.use(executionLifetime(dependencies.rcon));
   app.use('/', createAuthRouter(dependencies.db));
@@ -83,11 +88,9 @@ export function createPanelApp(
     '/',
     createUsersRouter(dependencies.db, dependencies.rcon, isAuthenticated, requireAdmin)
   );
-  registerHealthRoute(app, dependencies.db, dependencies.rcon, dependencies.redisClient);
-  app.get('/', (req, res) => {
-    if (req.session.user) return void res.redirect('/servers');
-    res.render('login', { sessionExpired: req.query.expired === '1' });
-  });
+}
+
+function registerErrorHandlers(app: express.Express): void {
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });
@@ -103,5 +106,21 @@ export function createPanelApp(
     logger.error({ err: error }, '[app] unhandled route error');
     if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
   });
+}
+
+export function createPanelApp(
+  nodeEnv: string,
+  packageRoot: string,
+  dependencies: PanelDependencies
+): express.Express {
+  const app = express();
+  configureBaseMiddleware(app, nodeEnv, packageRoot, dependencies);
+  registerFeatureRouters(app, dependencies);
+  registerHealthRoute(app, dependencies.db, dependencies.rcon, dependencies.redisClient);
+  app.get('/', (req, res) => {
+    if (req.session.user) return void res.redirect('/servers');
+    res.render('login', { sessionExpired: req.query.expired === '1' });
+  });
+  registerErrorHandlers(app);
   return app;
 }

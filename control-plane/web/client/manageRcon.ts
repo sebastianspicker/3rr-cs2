@@ -57,19 +57,26 @@ export function initRconControls(serverId: string): void {
       );
       if (seq !== suggestSeq) return;
       renderSuggestions(suggestionsBox, data.suggestions);
-      if (data.error) {
-        if (suggestGate.onFailure(undefined, Date.now()) || refresh)
-          showToast(`Autocomplete warning: ${data.error}`, 'info');
-      } else {
-        suggestGate.onSuccess();
-      }
+      if (data.error)
+        reportSuggestFailure(undefined, `Autocomplete warning: ${data.error}`, 'info', refresh);
+      else suggestGate.onSuccess();
     } catch (err) {
       if (seq !== suggestSeq) return;
       renderSuggestions(suggestionsBox, []);
       const status = err instanceof ApiError ? err.status : undefined;
-      if (suggestGate.onFailure(status, Date.now()) || refresh)
-        showToast(err instanceof Error ? err.message : 'Autocomplete failed.', 'error');
+      const message = err instanceof Error ? err.message : 'Autocomplete failed.';
+      reportSuggestFailure(status, message, 'error', refresh);
     }
+  }
+
+  // The gate decides whether a typing-triggered failure is worth a toast; an explicit refresh always is.
+  function reportSuggestFailure(
+    status: number | undefined,
+    message: string,
+    type: 'info' | 'error',
+    refresh: boolean
+  ): void {
+    if (suggestGate.onFailure(status, Date.now()) || refresh) showToast(message, type);
   }
 
   function renderHistory(commands: RconHistoryRow[] | null): void {

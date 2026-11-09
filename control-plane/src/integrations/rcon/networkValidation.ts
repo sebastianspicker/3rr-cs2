@@ -38,7 +38,7 @@ const isIPv6LinkLocal = (ip: string): boolean => {
 
 // IPv4-compatible (::a.b.c.d), NAT64 (64:ff9b::/96) and 6to4 (2002::/16) addresses
 // carry an IPv4 address that some hosts route to; check that address too.
-const embeddedIPv4 = (ip: string): string | null => {
+const ipv6Groups = (ip: string): number[] | null => {
   if (net.isIP(ip) !== 6) return null;
   const [head = '', tail = ''] = normalizeIPv6(ip).toLowerCase().split('::');
   const headGroups = head ? head.split(':') : [];
@@ -48,9 +48,15 @@ const embeddedIPv4 = (ip: string): string | null => {
     ...Array<string>(Math.max(0, 8 - headGroups.length - tailGroups.length)).fill('0'),
     ...tailGroups,
   ].map((group) => Number.parseInt(group, 16));
-  if (groups.length !== 8 || groups.some((group) => !Number.isInteger(group))) return null;
-  const v4 = (high: number, low: number): string =>
-    [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
+  return groups.length === 8 && groups.every((group) => Number.isInteger(group)) ? groups : null;
+};
+
+const v4 = (high: number, low: number): string =>
+  [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
+
+const embeddedIPv4 = (ip: string): string | null => {
+  const groups = ipv6Groups(ip);
+  if (!groups) return null;
   const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [
     number,
     number,
@@ -61,11 +67,9 @@ const embeddedIPv4 = (ip: string): string | null => {
     number,
     number,
   ];
-  const zeroMiddle = g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0;
-  if (g0 === 0 && g1 === 0 && zeroMiddle) return v4(g6, g7);
-  if (g0 === 0x64 && g1 === 0xff9b && zeroMiddle) return v4(g6, g7);
   if (g0 === 0x2002) return v4(g1, g2);
-  return null;
+  const ipv4Prefix = (g0 === 0 && g1 === 0) || (g0 === 0x64 && g1 === 0xff9b);
+  return ipv4Prefix && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0 ? v4(g6, g7) : null;
 };
 
 const isBlockedIP = (ip: string): boolean => {

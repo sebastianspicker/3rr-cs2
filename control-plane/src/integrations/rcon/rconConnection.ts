@@ -27,6 +27,37 @@ interface CreateConnectionOptions {
   signal?: AbortSignal;
 }
 
+function decryptStoredPassword(serverId: string, encryptedPassword: string): string {
+  try {
+    return decryptRconSecret(encryptedPassword);
+  } catch (err) {
+    if (err instanceof RconSecretDecryptError) {
+      logger.error(
+        { server_id: serverId, kind: err.kind },
+        '[rcon] stored credential decrypt failed'
+      );
+    }
+    throw err;
+  }
+}
+
+function handleAuthenticationFailure(serverId: string, conn: Rcon | undefined, err: unknown): null {
+  const message = err instanceof Error ? err.message : String(err);
+  logger.error({ server_id: serverId, message }, '[rcon] Authentication failed');
+  conn?.connection.destroy();
+  if (err instanceof RconExecutionError) throw err;
+  return null;
+}
+
+function resolveHost(
+  serverId: string,
+  server: ServerInfo,
+  deadlineAt?: number,
+  signal?: AbortSignal
+): Promise<string | null> {
+  return waitBeforeSend(resolveAllowedRconAddress(serverId, server), deadlineAt, signal);
+}
+
 export async function createAuthenticatedRconConnection({
   serverId,
   server,
@@ -37,25 +68,10 @@ export async function createAuthenticatedRconConnection({
   deadlineAt,
   signal,
 }: CreateConnectionOptions): Promise<AuthenticatedRconConnection | null> {
-  const resolvedHost = await waitBeforeSend(
-    resolveAllowedRconAddress(serverId, server),
-    deadlineAt,
-    signal
-  );
+  const resolvedHost = await resolveHost(serverId, server, deadlineAt, signal);
   if (!resolvedHost || shouldAbort()) return null;
 
-  let decryptedPassword: string;
-  try {
-    decryptedPassword = decryptRconSecret(encryptedPassword);
-  } catch (err) {
-    if (err instanceof RconSecretDecryptError) {
-      logger.error(
-        { server_id: serverId, kind: err.kind },
-        '[rcon] stored credential decrypt failed'
-      );
-    }
-    throw err;
-  }
+  const decryptedPassword = decryptStoredPassword(serverId, encryptedPassword);
 
   let conn: Rcon | undefined;
   try {
@@ -85,11 +101,7 @@ export async function createAuthenticatedRconConnection({
     logger.info({ server_id: serverId }, '[rcon] authenticated');
     return { conn, resolvedHost };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    logger.error({ server_id: serverId, message }, '[rcon] Authentication failed');
-    conn?.connection.destroy();
-    if (err instanceof RconExecutionError) throw err;
-    return null;
+    return handleAuthenticationFailure(serverId, conn, err);
   }
 }
 

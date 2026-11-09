@@ -7,23 +7,45 @@ import type { ServerAccess } from '../../server-access/access';
 import logger from '../../../infrastructure/logging';
 import { SetupGameBodySchema } from './matchContracts';
 import type { MatchRepository } from './repository';
-import { applySetup, validateSetup } from './matchSetupService';
+import { applySetup, validateSetup, type ValidatedSetup } from './matchSetupService';
 import { RconCommandSequenceError, sendGameRouteError } from './gameCommandExecution';
 import { createGameRouteFactories } from './gameRouteFactories';
 import { createRouteRateLimit } from '../../../shared/routeRateLimit';
 
 const routeRateLimit = createRouteRateLimit();
 
-export function createMatchSetupRoutes(
-  rcon: RconManager,
+type GameRouteFactories = ReturnType<typeof createGameRouteFactories>;
+
+async function applySetupAndRecord(
+  factories: GameRouteFactories,
+  repository: MatchRepository,
+  server_id: string,
+  setup: ValidatedSetup
+): Promise<void> {
+  const recordRequest = () =>
+    repository.updateRequestedSetup(setup.mapName, setup.gameType, setup.gameMode, server_id);
+  try {
+    await applySetup(factories, server_id, setup);
+  } catch (err) {
+    // Same rule as the client: the request counts unless provably nothing was sent.
+    const nothingSent =
+      err instanceof RconCommandSequenceError &&
+      !err.partial &&
+      err.executionError?.outcome === 'not_sent';
+    if (!nothingSent) recordRequest();
+    throw err;
+  }
+  recordRequest();
+}
+
+function registerSetupGameRoute(
+  router: express.Router,
   isAuthenticated: RequestHandler,
   access: ServerAccess,
-  repository: MatchRepository
-): express.Router {
-  const router = express.Router();
+  repository: MatchRepository,
+  factories: GameRouteFactories
+): void {
   const { requireAuthorizedServerId } = access;
-  const factories = createGameRouteFactories(rcon, access);
-  const { makeToggleRoute, makeSimpleCmdRoute, makeSequenceRoute } = factories;
 
   router.post('/api/setup-game', isAuthenticated, routeRateLimit, async (req, res) => {
     try {
@@ -46,20 +68,7 @@ export function createMatchSetupRoutes(
         '[game] action'
       );
 
-      const recordRequest = () =>
-        repository.updateRequestedSetup(setup.mapName, setup.gameType, setup.gameMode, server_id);
-      try {
-        await applySetup(factories, server_id, setup);
-      } catch (err) {
-        // Same rule as the client: the request counts unless provably nothing was sent.
-        const nothingSent =
-          err instanceof RconCommandSequenceError &&
-          !err.partial &&
-          err.executionError?.outcome === 'not_sent';
-        if (!nothingSent) recordRequest();
-        throw err;
-      }
-      recordRequest();
+      await applySetupAndRecord(factories, repository, server_id, setup);
 
       return res.status(200).json({
         message: 'Game setup commands sent.',
@@ -76,6 +85,14 @@ export function createMatchSetupRoutes(
       return;
     }
   });
+}
+
+function registerBotRoutes(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  const { makeSimpleCmdRoute } = factories;
 
   router.post(
     '/api/scramble-teams',
@@ -97,6 +114,14 @@ export function createMatchSetupRoutes(
     isAuthenticated,
     makeSimpleCmdRoute('kill-bots', 'bot_kill', 'Kill bots command sent.')
   );
+}
+
+function registerTeamToggleRoutes(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  const { makeToggleRoute } = factories;
 
   router.post(
     '/api/limitteams-toggle',
@@ -118,6 +143,14 @@ export function createMatchSetupRoutes(
     isAuthenticated,
     makeToggleRoute('autokick-toggle', 'mp_autokick')
   );
+}
+
+function registerRoundRoutes(
+  router: express.Router,
+  isAuthenticated: RequestHandler,
+  factories: GameRouteFactories
+): void {
+  const { makeSimpleCmdRoute, makeSequenceRoute } = factories;
 
   router.post(
     '/api/restart',
@@ -158,6 +191,19 @@ export function createMatchSetupRoutes(
       'Knife round command sequence sent.'
     )
   );
+}
 
+export function createMatchSetupRoutes(
+  rcon: RconManager,
+  isAuthenticated: RequestHandler,
+  access: ServerAccess,
+  repository: MatchRepository
+): express.Router {
+  const router = express.Router();
+  const factories = createGameRouteFactories(rcon, access);
+  registerSetupGameRoute(router, isAuthenticated, access, repository, factories);
+  registerBotRoutes(router, isAuthenticated, factories);
+  registerTeamToggleRoutes(router, isAuthenticated, factories);
+  registerRoundRoutes(router, isAuthenticated, factories);
   return router;
 }

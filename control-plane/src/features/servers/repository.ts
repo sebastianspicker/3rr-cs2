@@ -20,7 +20,7 @@ export interface ManageServerRow extends ServerRow {
 
 export type PersistServerResult = { serverId: number } | { serverId: null; maximumReached: true };
 
-export function createServersRepository(db: Database.Database) {
+function createServerPersistence(db: Database.Database) {
   // Add / share
   const insertServerStmt = db.prepare(
     `INSERT OR IGNORE INTO servers (serverIP, serverPort, rconPassword, owner_id) VALUES (?, ?, ?, ?)`
@@ -37,33 +37,6 @@ export function createServersRepository(db: Database.Database) {
   );
   const selectServerAccessStmt = db.prepare(
     `SELECT 1 FROM server_access WHERE user_id = ? AND server_id = ?`
-  );
-
-  // Lifecycle (reconnect / delete)
-  const selectServerFullStmt = db.prepare(
-    selectAccessibleServerSql('s.id, s.serverIP, s.serverPort, s.rconPassword')
-  );
-  const deleteServerAccessStmt = db.prepare(
-    'DELETE FROM server_access WHERE server_id = ? AND user_id = ?'
-  );
-  const deleteOrphanServerStmt = db.prepare(
-    'DELETE FROM servers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM server_access WHERE server_id = ?)'
-  );
-
-  // Status
-  const selectAccessibleServerIdStmt = db.prepare(selectAccessibleServerSql('s.id'));
-  const selectAllAccessibleServersStmt = db.prepare(
-    selectAccessibleServersSql('s.id, s.serverIP, s.serverPort')
-  );
-
-  // Manage view
-  const selectManageStmt = db.prepare(
-    selectAccessibleServerSql(`s.id,
-    s.serverIP,
-    s.serverPort,
-    s.last_game_type AS requested_game_type,
-    s.last_game_mode AS requested_game_mode,
-    s.last_map AS requested_map`)
   );
 
   function findServerByIpPort(
@@ -133,6 +106,37 @@ export function createServersRepository(db: Database.Database) {
     return persistServerAndAccessTxn(serverIP, serverPort, encryptedPassword, ownerId);
   }
 
+  return { findServerByIpPort, ownerCannotAddServer, persistServerAndAccess };
+}
+
+function createServerQueries(db: Database.Database) {
+  // Lifecycle (reconnect / delete)
+  const selectServerFullStmt = db.prepare(
+    selectAccessibleServerSql('s.id, s.serverIP, s.serverPort, s.rconPassword')
+  );
+  const deleteServerAccessStmt = db.prepare(
+    'DELETE FROM server_access WHERE server_id = ? AND user_id = ?'
+  );
+  const deleteOrphanServerStmt = db.prepare(
+    'DELETE FROM servers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM server_access WHERE server_id = ?)'
+  );
+
+  // Status
+  const selectAccessibleServerIdStmt = db.prepare(selectAccessibleServerSql('s.id'));
+  const selectAllAccessibleServersStmt = db.prepare(
+    selectAccessibleServersSql('s.id, s.serverIP, s.serverPort')
+  );
+
+  // Manage view
+  const selectManageStmt = db.prepare(
+    selectAccessibleServerSql(`s.id,
+    s.serverIP,
+    s.serverPort,
+    s.last_game_type AS requested_game_type,
+    s.last_game_mode AS requested_game_mode,
+    s.last_map AS requested_map`)
+  );
+
   function findAccessibleServerFull(
     serverId: string,
     userId: number | undefined
@@ -175,15 +179,16 @@ export function createServersRepository(db: Database.Database) {
   }
 
   return {
-    findServerByIpPort,
-    ownerCannotAddServer,
-    persistServerAndAccess,
     findAccessibleServerFull,
     deleteServerAndAccess,
     findAccessibleServerId,
     listAccessibleServers,
     findAccessibleServerForManage,
   };
+}
+
+export function createServersRepository(db: Database.Database) {
+  return { ...createServerPersistence(db), ...createServerQueries(db) };
 }
 
 export type ServersRepository = ReturnType<typeof createServersRepository>;
