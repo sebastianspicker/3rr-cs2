@@ -4,6 +4,14 @@
 
 ### Changed
 
+- Map catalog follows the December 2026 CS2 pools: Active Duty (and the OITC
+  list) is Ancient, Anubis, Cache, Dust II, Inferno, Mirage and Nuke, and
+  Wingman adds Cobblestone. Server CFGs no longer set names that CS2 does not
+  have (build 2000951), such as `mp_radar_showall`, `sv_grenade_trajectory`
+  and `sv_occlude_players`.
+- The `minimatch` 10.x override now resolves to 11.0.7, and the login route
+  carries the same per-instance rate limit as the other routes, in addition to
+  the shared login limit.
 - Patched the body-parser, ip-address and qs dependency overrides, and refreshed
   the compatible lint tooling and pinned Node 26 container patch version.
 - General CI now runs automatically only for Dependabot-authored PRs; other
