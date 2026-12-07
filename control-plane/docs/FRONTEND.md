@@ -77,8 +77,9 @@ a server remains inside the row's Actions menu and requires confirmation.
 
 The management header groups the endpoint with its observed connection, map,
 player count, and observation time. Property-sheet tabs sit below it, in the
-order Setup, Console, Match, Players. The Server → Setup → Check result steps
-appear inside the Setup tab. Its game
+order Setup, Console, Match, Players.
+
+The Server → Setup → Check result steps appear inside the Setup tab. Its game
 type, mode, and map choices come from the catalog APIs, and the operator can add
 team names before reviewing the request. Blank team names leave the names on
 the server unchanged. While the request is being submitted, the form is locked
@@ -98,8 +99,7 @@ Commands, Reconnect, and Refresh observation sit in the server header. The
 advanced setup section contains Workshop maps and collections, map groups,
 favorites, and round restart. Its state-changing controls are hidden while the
 guided setup result is open. On wider screens, the console places output beside
-the sent-command history; on mobile, it stacks them. Throughout the page,
-requested configuration remains separate from observed server state.
+the sent-command history; on mobile, it stacks them.
 
 ## Theme and accessibility
 
@@ -114,8 +114,9 @@ that contain keyboard focus, an Account menu that closes with Escape,
 reduced-motion handling, and responsive layouts. On narrow screens, form
 fields, the setup review, and comparison values stack vertically. The server
 list scrolls inside a limited-height area. Standard radio-button keyboard
-controls keep every server reachable. Theme choices support arrow keys. Validation failures
-identify the affected field or move focus to the relevant message.
+controls keep every server reachable. Theme choices support arrow keys.
+Validation failures identify the affected field or move focus to the relevant
+message.
 
 Assistive-technology and other-browser testing are manual release checks.
 

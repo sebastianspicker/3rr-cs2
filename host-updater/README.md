@@ -83,6 +83,41 @@ result may then be stale). Its exit status is:
 Without `--status`, exit status `0` means the run succeeded or another updater is
 already running, and a non-zero status means an error.
 
+## Installation
+
+Run the following commands from the repository root:
+
+```bash
+cd host-updater
+sudo install -d /opt/3rr/apps/maintain/updater
+sudo install -m 0755 3rr-update.sh /opt/3rr/apps/maintain/updater/3rr-update.sh
+sudo install -d /opt/3rr/apps/maintain/updater/lib
+sudo install -m 0644 lib/*.sh /opt/3rr/apps/maintain/updater/lib/
+if ! sudo test -e /opt/3rr/apps/maintain/updater/3rr-update.conf; then
+  sudo install -m 0600 3rr-update.conf.example /opt/3rr/apps/maintain/updater/3rr-update.conf
+fi
+sudo nano /opt/3rr/apps/maintain/updater/3rr-update.conf
+sudo install -m 0644 ../deploy/systemd/3rr-update.service /etc/systemd/system/
+sudo install -m 0644 ../deploy/systemd/3rr-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+The systemd unit expects the complete updater at
+`/opt/3rr/apps/maintain/updater/`. Install the script, every file in `lib/`, and
+the configuration there. Before enabling the timer, run:
+
+```bash
+sudo /opt/3rr/apps/maintain/updater/3rr-update.sh \
+  --config=/opt/3rr/apps/maintain/updater/3rr-update.conf \
+  --dry-run
+sudo /opt/3rr/apps/maintain/updater/3rr-update.sh \
+  --config=/opt/3rr/apps/maintain/updater/3rr-update.conf
+sudo systemctl enable --now 3rr-update.timer
+```
+
+Monitor the CS2 service and updater log while the second command runs. Enable
+the timer only after the dry run and supervised update both succeed.
+
 ## Configuration
 
 The configuration file accepts only the documented `KEY=value` settings. The
@@ -104,22 +139,26 @@ for a CS2 update with `validate`. Lower it only if you know the install fits.
 `start`, the post-start `is-active` checks, and the SteamCMD update. The SteamCMD
 build-ID query is not retried.
 
-Each SteamCMD call is limited by `STEAMCMD_TIMEOUT_SECS` (default: `1800`). Each
-`systemctl stop`, `start`, `show`, and `is-active` call is limited by
-`SYSTEMCTL_TIMEOUT_SECS` (default: `90`). Both use GNU `timeout` with
-`--kill-after=10`; the `systemctl` calls also use `--foreground`. SteamCMD runs without
-it so that a timeout also stops the SteamCMD binary that `steamcmd.sh` starts.
+Calls are time-limited:
+
+- Each SteamCMD call is limited by `STEAMCMD_TIMEOUT_SECS` (default: `1800`).
+- Each `systemctl stop`, `start`, `show`, and `is-active` call is limited by
+  `SYSTEMCTL_TIMEOUT_SECS` (default: `90`).
+
+Both use GNU `timeout` with `--kill-after=10`; the `systemctl` calls also use
+`--foreground`. SteamCMD runs without it so that a timeout also stops the SteamCMD
+binary that `steamcmd.sh` starts.
 
 Before stopping the server, the updater reads its `ActiveState`. Unless the state is
-`inactive` or `failed`, the updater starts the server again afterwards; this includes a
-server that systemd is restarting and a state query that timed out.
+`inactive` or `failed`, the updater starts the server again afterwards; this includes
+a server that systemd is restarting and a state query that timed out.
 
 The example systemd unit sets `TimeoutStartSec=240min`. Recalculate it whenever
 `STEAMCMD_TIMEOUT_SECS`, `SYSTEMCTL_TIMEOUT_SECS`, `MAX_ATTEMPTS`, or
 `SLEEP_SECS` changes. Use the following conservative upper bound. It includes
-the build query, every SteamCMD update attempt, all normal service retries, a start whose status checks
-fail, the cleanup attempt to restore the service, each ten-second kill grace,
-and the retry delays:
+the build query, every SteamCMD update attempt, all normal service retries, a
+start whose status checks fail, the cleanup attempt to restore the service, each
+ten-second kill grace, and the retry delays:
 
 ```text
 (1 + MAX_ATTEMPTS) * (STEAMCMD_TIMEOUT_SECS + 10)
@@ -144,8 +183,8 @@ When run as root, the configured log directory and existing log file must be
 root-owned and must not be group- or world-writable. Keep `LOGFILE` outside the
 `steam` account's writable home directory.
 
-The default log is `/var/lib/3rr/update.log`, not a directory under `/var/log`. On Ubuntu,
-`/var/log` is `root:syslog` with mode `0775`, and the ancestor check rejects
+The default log is `/var/lib/3rr/update.log`, not a directory under `/var/log`.
+On Ubuntu, `/var/log` is `root:syslog` with mode `0775`, and the ancestor check rejects
 group-writable directories. `/var/lib` is `root:root` `0755`, so the updater can
 create `/var/lib/3rr` (mode `0750`) itself. Setting `LOGFILE` below `/var/log`
 works only on hosts where `/var/log` is not group- or world-writable.
@@ -182,41 +221,6 @@ supervised update from the installation steps and check `journalctl -u
 - SteamCMD available on the host
 - GNU coreutils `timeout` (the updater validates `timeout --version`)
 - `getent` (part of glibc; used to find the `steam` home directory)
-
-## Installation
-
-Run the following commands from the repository root:
-
-```bash
-cd host-updater
-sudo install -d /opt/3rr/apps/maintain/updater
-sudo install -m 0755 3rr-update.sh /opt/3rr/apps/maintain/updater/3rr-update.sh
-sudo install -d /opt/3rr/apps/maintain/updater/lib
-sudo install -m 0644 lib/*.sh /opt/3rr/apps/maintain/updater/lib/
-if ! sudo test -e /opt/3rr/apps/maintain/updater/3rr-update.conf; then
-  sudo install -m 0600 3rr-update.conf.example /opt/3rr/apps/maintain/updater/3rr-update.conf
-fi
-sudo nano /opt/3rr/apps/maintain/updater/3rr-update.conf
-sudo install -m 0644 ../deploy/systemd/3rr-update.service /etc/systemd/system/
-sudo install -m 0644 ../deploy/systemd/3rr-update.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-```
-
-The systemd unit expects the complete updater at
-`/opt/3rr/apps/maintain/updater/`. Install the script, every file in `lib/`, and
-the configuration there. Before enabling the timer, run:
-
-```bash
-sudo /opt/3rr/apps/maintain/updater/3rr-update.sh \
-  --config=/opt/3rr/apps/maintain/updater/3rr-update.conf \
-  --dry-run
-sudo /opt/3rr/apps/maintain/updater/3rr-update.sh \
-  --config=/opt/3rr/apps/maintain/updater/3rr-update.conf
-sudo systemctl enable --now 3rr-update.timer
-```
-
-Monitor the CS2 service and updater log while the second command runs. Enable
-the timer only after the dry run and supervised update both succeed.
 
 ## Development checks
 

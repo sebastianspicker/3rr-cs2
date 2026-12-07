@@ -17,19 +17,24 @@ there is no authentication, API, RCON, or game server connection.
 4. **Check live map** produces a separate simulated observation. It confirms
    the requested map in the fixture; mode and team names remain unverified.
 
-A disconnected fixture produces a send error. **Reconnect** restores its
-simulated connection. Server search includes empty results and clear filters.
-Console supports `status`, command history, and local command feedback.
-Players supports search and simulated removal; Refresh restores the fixture.
-Match and advanced buttons show local action notices. **Commands** or
-**Ctrl/Cmd+K** focuses the console. Account contains Appearance and demo notices
-for configuration pages. Theme choice persists; reloading resets other changes.
+Other behavior in the demo:
+
+- A disconnected fixture produces a send error. **Reconnect** restores its
+  simulated connection.
+- Server search includes empty results and clear filters.
+- Console supports `status`, command history, and local command feedback.
+  **Commands** or **Ctrl/Cmd+K** focuses the console.
+- Players supports search and simulated removal; Refresh restores the fixture.
+- Match and advanced buttons show local action notices.
+- Account contains Appearance and demo notices for configuration pages.
+- Theme choice persists; reloading resets other changes.
 
 Below the interactive demo, a screenshot tour shows five real captures of the
 control plane, clearly labeled as screenshots with simulated data. `build.mjs`
 reads their captions from [`docs/screenshots/manifest.json`](../docs/screenshots/manifest.json)
-and references them at `screenshots/<file>.png`. That folder is not tracked in
-Git; the [Pages workflow](../.github/workflows/pages.yml) copies
+and references them at `screenshots/<file>.png`.
+
+That folder is not tracked in Git; the [Pages workflow](../.github/workflows/pages.yml) copies
 `docs/screenshots/*.png` into it when publishing. Opening `index.html` directly
 from a checkout will not show these five images unless you first create that
 folder locally, for example with
