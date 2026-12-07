@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3';
 import logger from '../../infrastructure/logging';
 import type { Request, Response } from 'express';
 import { credentialFingerprint } from '../../shared/credentialFingerprint';
+import { createRouteRateLimit } from '../../shared/routeRateLimit';
 import { verifyPassword } from '../users/routes/passwords';
 import { createAuthRepository, type AuthUserRow } from './repository';
 
@@ -15,6 +16,9 @@ const DUMMY_PASSWORD_HASH = [
   '$2b$12$',
   '6kiA1OWgxmZ/mCmxXkZKCupTnaSVxq0yR6.EzDS8dK8xOj1b/c6yC',
 ].join('');
+
+// Per-instance backstop; the shared login limiter is in app/rateLimits.ts.
+const routeRateLimit = createRouteRateLimit();
 
 const LoginBodySchema = z.object({
   username: z.string().min(1).max(255),
@@ -85,7 +89,7 @@ export function createAuthRouter(db: Database.Database): express.Router {
     establishSession(req, res, user);
   };
 
-  router.post('/auth/login', login);
+  router.post('/auth/login', routeRateLimit, login);
 
   router.post('/auth/logout', (req, res) => {
     const sessionCookieName = req.app.get('sessionCookieName') || '3rr.sid';
