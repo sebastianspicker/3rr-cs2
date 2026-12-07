@@ -2,8 +2,8 @@
 
 > **This repository is archived.** It no longer accepts issues, pull requests or security reports, and no fixes will be released. You are welcome to fork it; see [ARCHIVE.md](ARCHIVE.md).
 
-3RR is in alpha and does not yet have a supported stable release line. Security
-fixes target `main` and subsequent prereleases.
+3RR never had a supported stable release line, and no further security fixes
+will be made.
 
 ## Reporting
 
