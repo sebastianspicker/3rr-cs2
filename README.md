@@ -1,5 +1,7 @@
 # 3RR
 
+> **Archived proof of concept.** This repository is no longer maintained and is provided "as is", without warranty or support. This project shows that self-hosted Counter-Strike 2 servers can be operated from an authenticated browser panel and Linux host tools built on open-source software, instead of renting a commercial game-server panel. **Alternatives:** [Pterodactyl](https://pterodactyl.io/), [Pelican Panel](https://pelican.dev/), [LinuxGSM](https://linuxgsm.com/), [MatchZy](https://github.com/shobhit-pathak/MatchZy). See [Alternatives](#alternatives).
+
 Browser control and host tooling for self-hosted Counter-Strike 2 (CS2) servers.
 
 > _Claude was used to polish and proof-read the code and documentation of this repository._
@@ -7,19 +9,20 @@ Browser control and host tooling for self-hosted Counter-Strike 2 (CS2) servers.
 <details>
 <summary>Status and limitations</summary>
 
-3RR is an independent experimental project for administering self-hosted CS2 servers.
-Developed independently alongside my main professional work. It is an alpha and remains a work
-in progress; the panel, host tools and deployment examples provide a foundation to review,
-adapt and test for your own installation, rather than a ready-to-use management service.
+**Project status: archived proof of concept.** This project shows that self-hosted
+Counter-Strike 2 servers can be operated from an authenticated browser panel and Linux
+host tools built on open-source software, instead of renting a commercial game-server
+panel. It is no longer maintained and is provided "as is". Review and test it before
+reuse; you are responsible for adapting it to your needs. Developed independently
+alongside my main professional work. Live CS2 and RCON behaviour, SteamCMD, systemd,
+production Redis and off-host recovery were only stub-tested. The map catalog matches
+the CS2 pools of December 2026.
 
 **Disclaimer.** Use it only with servers you own or are authorized to administer. Commands can
 interrupt players or change server state. You are responsible for deployment, access controls
 and operations; validate on a non-critical server before relying on it for a scheduled match.
 
 </details>
-
-[![CI](https://github.com/sebastianspicker/3rr-cs2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sebastianspicker/3rr-cs2/actions/workflows/ci.yml)
-[![Secret scan](https://github.com/sebastianspicker/3rr-cs2/actions/workflows/secret-scan.yml/badge.svg?branch=main)](https://github.com/sebastianspicker/3rr-cs2/actions/workflows/secret-scan.yml)
 
 ## How the parts fit together
 
@@ -30,7 +33,7 @@ and operations; validate on a non-critical server before relying on it for a sch
 - **Who it's for.** Community operators and server administrators who **already have a CS2
   host**. Each part of 3RR works on its own, so you can use only what you need.
 
-- **Status: alpha.** Test it on a non-critical server before you use it for a scheduled
+- **Status: archived.** Test it on a non-critical server before you use it for a scheduled
   match. The [release checklist](docs/RELEASING.md) lists the deployment and recovery
   checks.
 - **The core idea.** 3RR never treats "command sent" as "done". It shows what you
@@ -199,6 +202,17 @@ the contribution workflow and screenshot updates.
 - [Migrate from Pterodactyl](docs/workflows/migrate-from-pterodactyl.md)
 - [Product principles](PRODUCT.md) and
   [module provenance](docs/reference/provenance.md)
+
+## Alternatives
+
+These projects cover related ground and are maintained.
+
+| Project | What it is | Type | Link |
+| --- | --- | --- | --- |
+| Pterodactyl | Open-source game server management panel | open source | [pterodactyl.io](https://pterodactyl.io/) |
+| Pelican Panel | Game server panel that continues Pterodactyl | open source | [pelican.dev](https://pelican.dev/) |
+| LinuxGSM | Command-line tool to install and manage game servers, including CS2 | open source | [linuxgsm.com](https://linuxgsm.com/) |
+| MatchZy | CS2 plugin for practice, scrims and matches | open source | [github.com](https://github.com/shobhit-pathak/MatchZy) |
 
 ## Security and license
 

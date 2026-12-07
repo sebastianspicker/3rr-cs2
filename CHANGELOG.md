@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-07
+
+Archived. The repository is no longer maintained; see ARCHIVE.md.
+
 ## Unreleased
 
 ### Changed

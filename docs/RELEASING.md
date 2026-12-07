@@ -1,5 +1,7 @@
 # Releasing
 
+> Written before the repository was archived. No further release will be made.
+
 Use tags such as `v1.1.0-alpha.1` for 3RR prereleases. The control-plane package
 is private: do not publish it to npm. Keep its package and lockfile versions in
 sync with the repository release. The host updater has its own script version

@@ -1,5 +1,7 @@
 # Contributing
 
+> **This repository is archived.** It no longer accepts issues, pull requests or security reports, and no fixes will be released. You are welcome to fork it; see [ARCHIVE.md](ARCHIVE.md).
+
 Start with the module you want to change. Each has its own README and checks:
 
 - [Control plane](control-plane/README.md): browser UI, HTTP API, and RCON access.
