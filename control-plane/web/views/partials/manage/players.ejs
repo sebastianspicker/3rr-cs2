@@ -1,19 +1,24 @@
 <section class="panel surface players-panel" aria-labelledby="players-heading">
-          <div class="panel-header">
-            <h2 id="players-heading" aria-label="RCON Players">Players</h2>
-            <div class="player-header-tools">
-              <input type="search" id="playerSearch" class="form-control" placeholder="Search players" aria-label="Search RCON-observed players" autocomplete="off">
-              <button id="refresh_players" class="btn btn-ghost btn-sm" aria-label="Refresh players">&#8635; Refresh</button>
-            </div>
-          </div>
-          <p class="small text-muted mb-sm" id="players-updated" aria-live="polite">No player observation yet.</p>
-          <p class="small text-danger mb-sm" id="players-error" hidden></p>
-          <div class="player-list-head" role="row" aria-hidden="true">
-            <span role="columnheader">Player</span>
-            <span role="columnheader">Steam ID</span>
-            <span role="columnheader">Actions</span>
-          </div>
-          <div id="playersList" class="player-list" role="table" aria-label="RCON-observed players" aria-live="polite">
-            <p class="empty-state">No players loaded.</p>
-          </div>
+  <div class="panel-header">
+    <h2 id="players-heading">Players</h2>
+    <div class="player-header-tools">
+      <input type="search" id="playerSearch" class="form-control" placeholder="Search players" aria-label="Search players" autocomplete="off">
+      <button type="button" id="refresh_players" class="btn btn-secondary">Refresh</button>
+    </div>
+  </div>
+  <p class="small text-muted mb-sm" id="players-updated" role="status">No player observation yet.</p>
+  <p class="small text-danger mb-sm" id="players-error" hidden></p>
+  <p class="small text-muted mb-sm">Mute and Unmute need a plugin that adds <code>css_matchzy_mute</code> and <code>css_matchzy_unmute</code>.</p>
+  <div class="player-table" role="table" aria-label="Players reported by the server">
+    <div class="player-rows" role="rowgroup">
+      <div class="player-list-head" role="row">
+        <span role="columnheader">Player</span>
+        <span role="columnheader">Steam ID</span>
+        <span role="columnheader">Actions</span>
+      </div>
+    </div>
+    <div id="playersList" class="player-rows" role="rowgroup">
+      <div class="player-row" role="row"><div class="empty-state" role="cell">Loading players…</div></div>
+    </div>
+  </div>
 </section>

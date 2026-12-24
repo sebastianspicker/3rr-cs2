@@ -1,6 +1,6 @@
 # Deployment examples
 
-This directory contains Compose and systemd examples for a 3RR deployment.
+This directory contains Compose, systemd and logrotate examples for a 3RR deployment.
 Adapt the container images, secret storage, host paths, and network settings to
 your host, then test the resulting deployment before putting it into service.
 
@@ -16,21 +16,44 @@ chmod 0600 deploy/compose/panel.env deploy/compose/server.env
 ```
 
 Both destination paths are ignored by Git. Keep secrets and host-specific
-values out of committed files.
+values out of committed files. Put a value that contains `$` or `#` in single
+quotes, or Compose changes it.
 
-Add `REDIS_PASSWORD` to `panel.env`; the control-plane example refuses to start
-without it. Generate it with `openssl rand -hex 32`. The example passes it to
-Redis and builds the panel's default `REDIS_URL` from it, so keep it URL-safe.
-If you set `REDIS_URL` yourself, include the password in it.
+## Start the panel
+
+Set `SESSION_SECRET`, `RCON_SECRET_KEY`, and `REDIS_PASSWORD` in `panel.env`; the
+control-plane example refuses to start without them. Generate each with
+`openssl rand -hex 32`. The example passes `REDIS_PASSWORD` to Redis and builds
+the panel's default `REDIS_URL` from it, so keep it URL-safe. If you set
+`REDIS_URL` yourself, include the password in it.
+
+For the first administrator, also set `ALLOW_DEFAULT_CREDENTIALS=true`,
+`DEFAULT_USERNAME`, and `DEFAULT_PASSWORD`. Then start Redis and the panel:
+
+```bash
+docker compose --env-file deploy/compose/panel.env \
+  -f deploy/compose/control-plane.compose.yaml up -d --build
+```
+
+After signing in, remove the username and password, set
+`ALLOW_DEFAULT_CREDENTIALS=false`, and run the same command again, so that the
+container is created without them.
+
+The panel answers on `127.0.0.1:3000` and signs in over HTTPS only, so put a
+reverse proxy with TLS in front of it and set `TRUST_PROXY=1`. Each container
+keeps at most 50 MB of logs.
+
+For a CS2 server, follow [Provision a CS2 server](../docs/workflows/provision-server.md).
 
 ## Choose the CS2 image
 
 Run these examples from the repository root. `server-runtime.compose.yaml`
 requires `CS2_IMAGE` and does not provide a floating default. Set it to the
-immutable OCI reference you intend to deploy, including its digest:
+immutable OCI reference you intend to deploy, including its digest. Set it in
+`server.env`, because Compose needs it for every command:
 
 ```bash
-export CS2_IMAGE='registry.example/cs2@sha256:<64-hex-digest>'
+CS2_IMAGE='registry.example/cs2@sha256:<64-hex-digest>'
 scripts/check-deployment-contract.sh --image "$CS2_IMAGE"
 docker compose --env-file deploy/compose/server.env \
   -f deploy/compose/server-runtime.compose.yaml config
@@ -82,8 +105,7 @@ immutable references:
 ```bash
 CS2_CONTAINER=$(docker compose --env-file deploy/compose/server.env \
   -f deploy/compose/server-runtime.compose.yaml ps -q cs2-runtime)
-test -n "$CS2_CONTAINER" || exit 1
-PREVIOUS_IMAGE_ID=$(docker inspect --format '{{.Image}}' "$CS2_CONTAINER")
+PREVIOUS_IMAGE_ID=$(docker inspect --format '{{.Image}}' "${CS2_CONTAINER:?CS2 is not running}")
 docker image inspect --format '{{json .RepoDigests}}' "$PREVIOUS_IMAGE_ID"
 ```
 

@@ -1,0 +1,10 @@
+# Rotates the log of the host updater. The updater opens the file for every line, so
+# it needs no signal. Install as /etc/logrotate.d/3rr-update.
+/var/lib/3rr/update.log {
+    monthly
+    rotate 6
+    compress
+    missingok
+    notifempty
+    create 0640 root root
+}

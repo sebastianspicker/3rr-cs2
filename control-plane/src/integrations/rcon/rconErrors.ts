@@ -1,5 +1,5 @@
 /** Typed execution failures that HTTP callers can map without parsing messages. */
-import type { RconExecutionOutcome } from './rconTypes';
+import type { RconConnectFailure, RconExecutionOutcome } from './rconTypes';
 
 export class RconExecutionError extends Error {
   constructor(
@@ -27,10 +27,37 @@ export class RconDeadlineError extends RconExecutionError {
   }
 }
 
+/** The command was sent, but its own time limit passed without an answer. */
+export class RconTimeoutError extends RconExecutionError {
+  constructor() {
+    super('RCON command timed out', 502, 'unknown');
+    this.name = 'RconTimeoutError';
+  }
+}
+
 export class RconCancelledError extends RconExecutionError {
   constructor(outcome: RconExecutionOutcome = 'not_sent') {
     super('RCON command cancelled', 499, outcome);
     this.name = 'AbortError';
+  }
+}
+
+const CONNECT_FAILURE_TEXT: Record<RconConnectFailure, string> = {
+  unreachable: 'The server does not answer on its RCON port',
+  unresolved: 'The host name of the server could not be resolved',
+  blocked: 'The server address is a blocked local/control IP address',
+  auth_rejected: 'The server rejected the stored RCON password',
+};
+
+export function connectFailureText(reason: RconConnectFailure): string {
+  return CONNECT_FAILURE_TEXT[reason];
+}
+
+/** No usable connection, so the command never left the panel. */
+export class RconConnectionError extends RconExecutionError {
+  constructor(reason: RconConnectFailure) {
+    super(connectFailureText(reason), 502, 'not_sent');
+    this.name = 'RconConnectionError';
   }
 }
 

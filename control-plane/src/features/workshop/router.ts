@@ -3,7 +3,6 @@ import express from 'express';
 import type Database from 'better-sqlite3';
 import type { RequestHandler } from 'express';
 import { z } from 'zod';
-import logger from '../../infrastructure/logging';
 import { parseServerId } from '../server-access/parseServerId';
 import type { ServerAccess } from '../server-access/access';
 import { createWorkshopRepository } from './repository';
@@ -74,7 +73,9 @@ export function createWorkshopRouter(
         );
         return res.json({ favorite: repository.findById(userId, serverId, id) });
       } catch (error) {
-        logger.warn({ err: error }, '[workshop-favorites] update persistence failed');
+        const isDuplicate =
+          error instanceof Error && 'code' in error && error.code === 'SQLITE_CONSTRAINT_UNIQUE';
+        if (!isDuplicate) throw error;
         return res.status(409).json({ error: 'A favorite with that workshop_id already exists' });
       }
     }

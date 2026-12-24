@@ -1,6 +1,13 @@
 /** Password verification and hashing shared by user lifecycle routes. */
 import bcrypt from 'bcrypt';
-import logger from '../../../infrastructure/logging';
+import { z } from 'zod';
+import logger from '../../infrastructure/logging';
+import { passwordProblem } from '../../shared/passwordPolicy';
+
+export const NewPasswordSchema = z.string().superRefine((password, context) => {
+  const problem = passwordProblem(password);
+  if (problem) context.addIssue({ code: 'custom', message: `Password ${problem}` });
+});
 
 export async function verifyPassword(
   password: string,

@@ -21,9 +21,17 @@ async function applySetupAndRecord(
   repository: MatchRepository,
   server_id: string,
   setup: ValidatedSetup
-): Promise<void> {
-  const recordRequest = () =>
-    repository.updateRequestedSetup(setup.mapName, setup.gameType, setup.gameMode, server_id);
+): Promise<boolean> {
+  // The commands are out by now, so a database failure must not look like a failed setup.
+  const recordRequest = (): boolean => {
+    try {
+      repository.updateRequestedSetup(setup.mapName, setup.gameType, setup.gameMode, server_id);
+      return true;
+    } catch (err) {
+      logger.error({ err, server_id }, '[game] setup sent but the request was not stored');
+      return false;
+    }
+  };
   try {
     await applySetup(factories, server_id, setup);
   } catch (err) {
@@ -35,7 +43,7 @@ async function applySetupAndRecord(
     if (!nothingSent) recordRequest();
     throw err;
   }
-  recordRequest();
+  return recordRequest();
 }
 
 function registerSetupGameRoute(
@@ -68,16 +76,22 @@ function registerSetupGameRoute(
         '[game] action'
       );
 
-      await applySetupAndRecord(factories, repository, server_id, setup);
+      const recorded = await applySetupAndRecord(factories, repository, server_id, setup);
 
       return res.status(200).json({
-        message: 'Game setup commands sent.',
+        message: recorded
+          ? 'Game setup commands sent.'
+          : 'Game setup commands sent, but the request could not be stored.',
+        setup_recorded: recorded,
+        partial: !recorded,
         setup_state: 'requested',
         observed: false,
         requested_setup: {
           game_type: setup.gameType,
           game_mode: setup.gameMode,
           map: setup.mapName,
+          team1: setup.team1,
+          team2: setup.team2,
         },
       });
     } catch (err) {
@@ -165,12 +179,12 @@ function registerRoundRoutes(
   router.post(
     '/api/pause',
     isAuthenticated,
-    makeSimpleCmdRoute('pause', 'css_matchzy_pause', 'Pause command sent.')
+    makeSimpleCmdRoute('pause', 'css_forcepause', 'Pause command sent.')
   );
   router.post(
     '/api/unpause',
     isAuthenticated,
-    makeSimpleCmdRoute('unpause', 'css_matchzy_unpause', 'Unpause command sent.')
+    makeSimpleCmdRoute('unpause', 'css_forceunpause', 'Unpause command sent.')
   );
 
   router.post(
@@ -185,11 +199,8 @@ function registerRoundRoutes(
   router.post(
     '/api/start-knife',
     isAuthenticated,
-    makeSequenceRoute(
-      'start-knife',
-      [{ cfg: 'knife.cfg' }, 'css_matchzy_knife'],
-      'Knife round command sequence sent.'
-    )
+    // MatchZy can only toggle whether matches begin with a knife round, so the CFG does it.
+    makeSequenceRoute('start-knife', [{ cfg: 'knife.cfg' }], 'Knife round command sent.')
   );
 }
 

@@ -92,8 +92,13 @@ function createPalette(isManagePage: boolean): HTMLDialogElement {
   input.placeholder = 'Type a command or search…';
   input.setAttribute('aria-label', 'Search commands');
   input.setAttribute('autocomplete', 'off');
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'true');
+  input.setAttribute('aria-controls', 'command-palette-list');
 
   const list = document.createElement('div');
+  list.id = 'command-palette-list';
   list.className = 'command-palette-list';
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', 'Commands');
@@ -113,6 +118,8 @@ function createPalette(isManagePage: boolean): HTMLDialogElement {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'command-palette-item';
+      button.id = `command-palette-option-${index}`;
+      button.tabIndex = -1;
       button.setAttribute('role', 'option');
       button.setAttribute('aria-selected', String(index === selectedIndex));
       const label = document.createElement('span');
@@ -127,6 +134,14 @@ function createPalette(isManagePage: boolean): HTMLDialogElement {
       });
       list.appendChild(button);
     });
+    // The focus stays in the field; this tells screen readers which entry Enter runs.
+    const current = list.children[selectedIndex];
+    if (current) {
+      input.setAttribute('aria-activedescendant', current.id);
+      current.scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
     if (!visibleActions.length) {
       const empty = document.createElement('p');
       empty.className = 'command-palette-empty';
@@ -174,10 +189,14 @@ function initCommandPalette(isManagePage: boolean): void {
   const palette = createPalette(isManagePage);
   document.body.appendChild(palette);
   const openPalette = (): void => {
+    // A confirmation is waiting for its answer.
+    if (document.querySelector('.cs-modal-overlay')) return;
     if (!palette.open) palette.showModal();
     document.getElementById('command-palette-input')?.focus();
   };
   document.getElementById('command-palette-trigger')?.addEventListener('click', openPalette);
+  const shortcut = document.querySelector('#command-palette-trigger kbd');
+  if (shortcut && /Mac|iPhone|iPad/.test(navigator.userAgent)) shortcut.textContent = '⌘ K';
   document.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -209,9 +228,9 @@ function createRailServer(
       ? activeServerName
       : hostname && hostname !== '-' && hostname !== '–'
         ? hostname
-        : `Server ${String(server.id)}`;
+        : 'Name unknown';
   const endpoint = document.createElement('span');
-  endpoint.className = 'rail-server-endpoint';
+  endpoint.className = 'nav-server-endpoint';
   endpoint.textContent = `${String(server.serverIP)}:${String(server.serverPort)}`;
   copy.append(name, endpoint);
   link.appendChild(copy);

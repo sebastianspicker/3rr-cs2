@@ -7,32 +7,18 @@
   <%- include('partials/theme-boot') %>
   <meta name="color-scheme" content="dark light">
   <meta name="csrf-token" content="<%= csrfToken %>">
-  <title>3RR - <%= hostname && hostname !== '–' ? hostname : host %></title>
+  <title>3RR - <%= host %>:<%= port %></title>
   <link rel="icon" href="/3rr-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/panel.css">
 </head>
 <body class="manage-page">
   <a class="skip-link" href="#main">Skip to main content</a>
-  <%
-    const initialRconOnline = connected && authenticated;
-    const initialRconUnknown = Boolean(hostname_error);
-    const initialStatusDotClass = initialRconOnline ? 'online' : initialRconUnknown ? 'unknown' : 'offline';
-    const initialStatusBadgeClass = initialRconOnline ? 'badge-connected' : initialRconUnknown ? 'badge-unknown' : 'badge-disconnected';
-    const initialStatusLabel = initialRconOnline ? 'Connected' : initialRconUnknown ? 'Status not observed' : 'Disconnected';
-    const rconStatusLocals = {
-      initialRconOnline,
-      initialRconUnknown,
-      initialStatusDotClass,
-      initialStatusBadgeClass,
-      initialStatusLabel
-    };
-  %>
   <div class="shell ops-shell">
     <%- include('partials/navbar') %>
     <div class="main main-manage">
       <main class="container manage-workbench workbench" id="main" data-server-id="<%= server_id %>">
-        <%- include('partials/manage/header', rconStatusLocals) %>
-        <%- include('partials/manage/truth-rail', rconStatusLocals) %>
+        <%- include('partials/manage/header') %>
+        <%- include('partials/manage/truth-rail') %>
 
         <div class="server-tools">
           <h2 class="visually-hidden">Server tools</h2>
@@ -45,7 +31,7 @@
         </div>
 
         <section class="tabpanel manage-tabpanel" id="manage-panel-console" role="tabpanel" aria-labelledby="manage-tab-console" hidden>
-          <%- include('partials/manage/console', rconStatusLocals) %>
+          <%- include('partials/manage/console') %>
         </section>
         <section class="tabpanel manage-tabpanel" id="manage-panel-match" role="tabpanel" aria-labelledby="manage-tab-match" hidden>
           <p class="match-legend">A dashed outline marks the last value sent from this page. The server does not report these settings back.</p>

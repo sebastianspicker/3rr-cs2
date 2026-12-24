@@ -54,7 +54,9 @@ Run `./scripts/verify.sh` from the repository root when a change crosses
 modules or affects release requirements. Use `--only <section>[,<section>...]`
 (`shared`, `control-plane`, `docker`, `host-updater`, `bootstrap`) or `--quick`
 (every section except `docker`) while iterating; neither replaces the full,
-no-argument run before a release. The `shared` section also checks that
+no-argument run before a release. These two keep the installed npm packages
+when they match the lockfile; add `--fresh` to reinstall them. The script needs
+Bash 4 or newer (on macOS, install it with Homebrew). The `shared` section also checks that
 tracked executable file modes match `scripts/executable-files.txt`. If you
 cannot run a required check, include the command and the reason in your pull
 request. A skipped deployment check still needs to pass before release.
@@ -75,7 +77,8 @@ enforces that.
 ## Automation policy
 
 General CI builds automatically only for pull requests authored by
-`dependabot[bot]`; maintainers can dispatch it manually for other branches.
+`dependabot[bot]`; maintainers can dispatch it manually for other branches. On
+other pull requests the `verify` check fails until they do.
 Ordinary pushes, tags and contributor PRs do not start general builds. CodeQL
 and secret scanning retain automatic security-only checks. Pages verification,
 packaging and deployment are manual only and require the default branch; no

@@ -1,5 +1,5 @@
 # Same order as CI pipeline (lint, security).
-.PHONY: lint fmt security ci clean help
+.PHONY: lint fmt security ci help
 
 help: ## Show available targets
 	@grep -E '^[a-z][a-z_-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -14,6 +14,3 @@ security: ## Secret scan and dependency-manifest guard
 	./scripts/security.sh
 
 ci: lint security ## Full CI pipeline (lint + security)
-
-clean: ## Remove temp and cache files
-	rm -rf .cache/ tmp.*

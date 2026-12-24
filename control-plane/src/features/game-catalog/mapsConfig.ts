@@ -4,13 +4,14 @@ import mapsConfigRaw from './maps.json';
 
 const GameModeSchema = z.object({
   exec: z.string(),
+  /** Values of `game_type` and `game_mode`, which CS2 reads when it loads the map. */
+  engineType: z.number().int(),
+  engineMode: z.number().int(),
   mapGroups: z.array(z.string()),
-  comingSoon: z.boolean().optional(),
 });
 
 const GameTypeSchema = z.object({
   gameModes: z.record(z.string(), GameModeSchema),
-  comingSoon: z.boolean().optional(),
 });
 
 const MapGroupSchema = z.object({

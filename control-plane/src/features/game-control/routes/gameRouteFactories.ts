@@ -17,17 +17,14 @@ import {
   type RconManager,
 } from '../../../integrations/rcon';
 
-type FixedTemplateCommand = Readonly<{
-  command: string;
-  valueForCommand?: (value: number) => number;
-}>;
+type SequenceStep = string | { cfg: string };
 
-type FixedTemplateSequenceRouteOptions = Readonly<{
+type ValueSequenceRouteOptions = Readonly<{
   action: string;
   parseValue: (value: unknown) => number | null;
   allowlist: readonly number[];
   invalidValueMessage: string;
-  commandTemplates: readonly [FixedTemplateCommand, FixedTemplateCommand];
+  toCommands: (value: number, serverId: string) => string[];
   successMessage: (value: number) => string;
 }>;
 
@@ -122,7 +119,7 @@ export function createGameRouteFactories(
 
   function makeSequenceRoute(
     action: string,
-    steps: (string | { cfg: string })[],
+    steps: SequenceStep[] | ((serverId: string) => SequenceStep[]),
     successMessage: string
   ): RequestHandler {
     return (req, res, next) => {
@@ -131,7 +128,8 @@ export function createGameRouteFactories(
           const serverId = requireAuthorizedServerId(req, res);
           if (!serverId) return;
           logger.info({ user: req.session?.user?.username ?? 'unknown', action }, '[game] action');
-          const commands = steps.map((step) => {
+          const chosen = typeof steps === 'function' ? steps(serverId) : steps;
+          const commands = chosen.map((step) => {
             if (typeof step === 'string') return step;
             const safeName = sanitizeCfgName(step.cfg);
             if (!safeName) throw new Error('Invalid cfg name');
@@ -180,15 +178,15 @@ export function createGameRouteFactories(
     };
   }
 
-  /** Creates a validated two-command route from fixed command templates. */
-  function makeFixedTemplateSequenceRoute({
+  /** Validates one allowlisted number and sends the commands that it stands for. */
+  function makeValueSequenceRoute({
     action,
     parseValue,
     allowlist,
     invalidValueMessage,
-    commandTemplates,
+    toCommands,
     successMessage,
-  }: FixedTemplateSequenceRouteOptions): RequestHandler {
+  }: ValueSequenceRouteOptions): RequestHandler {
     return (req, res, next) => {
       runRouteAction(async () => {
         try {
@@ -201,13 +199,7 @@ export function createGameRouteFactories(
             { user: req.session?.user?.username ?? 'unknown', action, value: numericValue },
             '[game] action'
           );
-          await runGameCmdSequence(
-            serverId,
-            commandTemplates.map(
-              ({ command, valueForCommand }) =>
-                `${command} ${valueForCommand ? valueForCommand(numericValue) : numericValue}`
-            )
-          );
+          await runGameCmdSequence(serverId, toCommands(numericValue, serverId));
           res.status(200).json({ message: successMessage(numericValue) });
         } catch (err) {
           sendGameRouteError(res, err, action);
@@ -221,7 +213,7 @@ export function createGameRouteFactories(
     makeBodyCmdRoute,
     makeSequenceRoute,
     makePresetRoute,
-    makeFixedTemplateSequenceRoute,
+    makeValueSequenceRoute,
     runGameCmd,
     runGameCmdSequence,
     execCfg: (serverId: string, cfg: string) => executeCfgFile(rcon, serverId, cfg),

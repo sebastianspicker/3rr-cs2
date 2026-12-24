@@ -1,14 +1,16 @@
 /** Displays RCON-observed players and gates actions on verified identifiers. */
-import { fetchJson, sendPostRequest, showToast, toastError, showConfirm } from './common';
+import { restoreFocus, withLoading, fetchJson, runAction } from './common';
 import {
+  confirmAction,
   el,
-  formatObserved,
-  on,
   setMessage,
   setText,
   type PlayerRow,
   type PlayersResponse,
 } from './manageShared';
+import { formatTime } from './time';
+
+type PlayerAction = 'kick' | 'mute' | 'unmute';
 
 function playerMatchesQuery(player: PlayerRow, query: string): boolean {
   return (
@@ -19,16 +21,26 @@ function playerMatchesQuery(player: PlayerRow, query: string): boolean {
   );
 }
 
-function createPlayerAction(action: 'mute' | 'unmute', player: PlayerRow): HTMLButtonElement {
+function createCell(className: string, ...content: Array<Node | string>): HTMLElement {
+  const cell = document.createElement('div');
+  cell.className = className;
+  cell.setAttribute('role', 'cell');
+  cell.append(...content);
+  return cell;
+}
+
+function createPlayerAction(action: PlayerAction, player: PlayerRow): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'btn btn-secondary btn-sm';
-  button.textContent = action === 'mute' ? 'Mute' : 'Unmute';
+  button.className = `btn btn-sm ${action === 'kick' ? 'btn-danger' : 'btn-secondary'}`;
+  button.textContent = action.charAt(0).toUpperCase() + action.slice(1);
   button.dataset.playerAction = action;
-  if (player.steam_id64) button.dataset.steamid = player.steam_id64;
-  else {
+  button.dataset.userid = player.userid;
+  button.dataset.name = player.name;
+  button.dataset.steamid = player.steam_id64 ?? '';
+  if (action !== 'kick' && !player.steam_id64) {
     button.disabled = true;
-    button.title = 'SteamID64 was not observed in RCON output';
+    button.title = 'The server did not report a SteamID64 for this player';
   }
   return button;
 }
@@ -37,116 +49,109 @@ function createPlayerRow(player: PlayerRow): HTMLElement {
   const row = document.createElement('div');
   row.className = 'player-row';
   row.setAttribute('role', 'row');
-  const name = document.createElement('div');
-  name.className = 'player-name';
-  name.setAttribute('role', 'cell');
-  name.textContent = `#${player.userid} ${player.name}`;
-  const meta = document.createElement('div');
-  meta.className = 'player-meta';
-  meta.setAttribute('role', 'cell');
-  meta.textContent = player.steam_id64 ? player.steam_id64 : 'SteamID64 not observed by RCON';
-  const actions = document.createElement('div');
-  actions.className = 'row-actions';
-  actions.setAttribute('role', 'cell');
-  const kick = document.createElement('button');
-  kick.type = 'button';
-  kick.className = 'btn btn-danger-outline btn-sm';
-  kick.textContent = 'Kick';
-  kick.dataset.playerAction = 'kick';
-  kick.dataset.userid = player.userid;
-  actions.append(kick, createPlayerAction('mute', player), createPlayerAction('unmute', player));
-  row.append(name, meta, actions);
+  const id = document.createElement('span');
+  id.className = 'player-id';
+  id.textContent = `#${player.userid}`;
+  row.append(
+    createCell('player-name', id, ` ${player.name}`),
+    createCell('player-meta', player.steam_id64 ?? 'Not reported'),
+    createCell(
+      'row-actions',
+      createPlayerAction('kick', player),
+      createPlayerAction('mute', player),
+      createPlayerAction('unmute', player)
+    )
+  );
   return row;
 }
 
-function searchQuery(search: HTMLInputElement | null): string {
-  return search ? search.value.trim().toLowerCase() : '';
-}
-
-function renderPlayerList(
-  list: HTMLElement,
-  search: HTMLInputElement | null,
-  players: PlayerRow[]
-): void {
-  const filtered = players.filter((player) => playerMatchesQuery(player, searchQuery(search)));
-  list.replaceChildren();
-  if (filtered.length) {
-    filtered.forEach((player) => {
-      list.appendChild(createPlayerRow(player));
-    });
-    return;
-  }
-  const empty = document.createElement('p');
-  empty.className = 'empty-state';
-  empty.textContent = players.length ? 'No players match the search.' : 'No RCON-observed players.';
-  list.appendChild(empty);
+function createMessageRow(message: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'player-row';
+  row.setAttribute('role', 'row');
+  row.append(createCell('empty-state', message));
+  return row;
 }
 
 async function handlePlayerAction(
   serverId: string,
   button: HTMLButtonElement,
-  reload: (refresh: boolean) => Promise<void>
+  reload: () => Promise<void>
 ): Promise<void> {
-  const action = button.dataset.playerAction;
-  if (action === 'kick') {
-    const userid = button.dataset.userid ?? '';
-    if (!userid || !(await showConfirm(`Kick player ${userid}?`))) return;
-    sendPostRequest('/api/player-kick', { server_id: serverId, userid })
-      .then((data) => {
-        showToast(data.message, 'success');
-        return reload(true);
-      })
-      .catch(toastError('Kick failed.'));
+  const { playerAction, userid = '', name = '', steamid = '' } = button.dataset;
+  if (playerAction === 'kick') {
+    if (!(await confirmAction(`Kick ${name} (#${userid}) from`, button))) return;
+    runAction(button, '/api/player-kick', { server_id: serverId, userid }, async () => {
+      await reload();
+      // The row is gone, and the focus with it.
+      if (!button.isConnected) restoreFocus(el('#refresh_players'));
+    });
     return;
   }
-  const steamid = button.dataset.steamid ?? '';
   if (!steamid) return;
-  const endpoint = action === 'mute' ? '/api/player-mute' : '/api/player-unmute';
-  void sendPostRequest(endpoint, { server_id: serverId, steamid })
-    .then((data) => {
-      showToast(data.message, 'success');
-    })
-    .catch(toastError('Player action failed.'));
+  const endpoint = playerAction === 'mute' ? '/api/player-mute' : '/api/player-unmute';
+  runAction(button, endpoint, { server_id: serverId, steamid });
 }
 
 export function initPlayerManagement(serverId: string): void {
   const list = el<HTMLDivElement>('#playersList');
   const search = el<HTMLInputElement>('#playerSearch');
-  let players: PlayerRow[] = [];
   if (!list) return;
-  const playerList = list;
+  /** The last list the server reported; null until there was one. */
+  let players: PlayerRow[] | null = null;
+  let loadGeneration = 0;
 
-  // Refresh and post-kick reloads bypass the five-second observation cache.
+  function render(): void {
+    if (!list) return;
+    const query = search?.value.trim().toLowerCase() ?? '';
+    const shown = players?.filter((player) => playerMatchesQuery(player, query)) ?? [];
+    if (shown.length) {
+      list.replaceChildren(...shown.map(createPlayerRow));
+      return;
+    }
+    const message = !players
+      ? 'The server did not report its players.'
+      : players.length
+        ? 'No players match the search.'
+        : 'No players on the server.';
+    list.replaceChildren(createMessageRow(message));
+  }
+
   async function loadPlayers(refresh = false): Promise<void> {
+    const generation = ++loadGeneration;
     try {
       const data = await fetchJson<PlayersResponse>(
         `/api/players/${serverId}${refresh ? '?refresh=1' : ''}`
       );
-      players = data.players;
-      renderPlayerList(playerList, search, players);
+      if (generation !== loadGeneration) return;
+      if (data.players) players = data.players;
+      render();
       setText(
         'players-updated',
-        data.observed_at
-          ? `RCON observed at ${formatObserved(data.observed_at)}`
-          : 'RCON player observation unavailable.'
+        data.players
+          ? `RCON observed at ${formatTime(data.observed_at)}`
+          : 'The player list is stale: the server did not answer the last query.'
       );
       setMessage('players-error', data.error ? `RCON player warning: ${data.error}` : null);
     } catch (err) {
+      if (generation !== loadGeneration) return;
+      render();
       setText('players-updated', `Player list stale after ${new Date().toLocaleTimeString()}`);
       setMessage('players-error', err instanceof Error ? err.message : 'Failed to load players.');
     }
   }
 
-  search?.addEventListener('input', () => {
-    renderPlayerList(playerList, search, players);
+  search?.addEventListener('input', render);
+  const refreshButton = el<HTMLButtonElement>('#refresh_players');
+  refreshButton?.addEventListener('click', () => {
+    withLoading(refreshButton, () => loadPlayers(true));
   });
-  on('#refresh_players', 'click', () => {
-    void loadPlayers(true);
+  // Loading on each visit keeps the names behind the Kick buttons current.
+  document.addEventListener('manage:tab', (event) => {
+    if ((event as CustomEvent<string>).detail === 'players') void loadPlayers();
   });
-  playerList.addEventListener('click', (event) => {
+  list.addEventListener('click', (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-player-action]');
-    if (!button) return;
-    void handlePlayerAction(serverId, button, loadPlayers);
+    if (button) void handlePlayerAction(serverId, button, () => loadPlayers(true));
   });
-  void loadPlayers();
 }

@@ -1,22 +1,17 @@
-/** Keeps the chosen server and its already-requested live observation in sync. */
-import { serverDisplayName } from './serverCardHeader';
-import type { StatusResponse } from './serverCards';
+/** Keeps the chosen server, its last observation and the main button in step. */
+import { showToast } from './common';
+import { serverDisplayName, serverEndpoint } from './serverCardHeader';
 import type { ServerListItem } from './serverTypes';
+import { formatTime } from './time';
 
 let initialized = false;
-let selectedServerId: string | null = null;
+let firstChoiceMade = false;
+let selected: ServerListItem | null = null;
 const serversById = new Map<string, ServerListItem>();
-const statusByServerId = new Map<string, StatusResponse>();
 
 function setText(id: string, value: string): void {
   const element = document.getElementById(id);
   if (element) element.textContent = value;
-}
-
-function formatObserved(value: string | null | undefined): string {
-  if (!value) return 'Unknown';
-  const observed = new Date(value);
-  return Number.isNaN(observed.getTime()) ? 'Unknown' : observed.toLocaleTimeString();
 }
 
 function displayCount(value: number | null | undefined, noun: string): string {
@@ -24,71 +19,60 @@ function displayCount(value: number | null | undefined, noun: string): string {
   return `${String(value)} ${noun}${value === 1 ? '' : 's'}`;
 }
 
-function renderSelection(): void {
-  const selected = selectedServerId ? serversById.get(selectedServerId) : undefined;
-  const panel = document.getElementById('selected-server');
-  const warning = document.getElementById('selected-server-warning');
-  const actions = document.getElementById('selected-server-actions');
-  panel?.toggleAttribute('hidden', !selected);
-  warning?.toggleAttribute('hidden', !selected);
-  actions?.toggleAttribute('hidden', !selected);
-  if (!selected || !selectedServerId) return;
+function serverRows(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('#serverList .server-choice-row'));
+}
 
-  const status = statusByServerId.get(selectedServerId);
-  const name = serverDisplayName(selected);
-  setText('selected-server-name', name);
-  setText(
-    'selected-server-observed',
-    formatObserved(status ? status.observed_at : selected.observed_at)
-  );
-  setText('selected-server-map', status?.map ?? 'Unknown');
-  setText(
-    'selected-server-players',
-    `${displayCount(status?.humans, 'human')} · ${displayCount(status?.bots, 'bot')}`
-  );
-
-  const prepare = document.getElementById('prepare-selected-server');
-  if (prepare instanceof HTMLAnchorElement) {
-    prepare.href = `/manage/${encodeURIComponent(selectedServerId)}`;
-    prepare.textContent = `Prepare ${name}`;
-    prepare.setAttribute('aria-label', `Prepare a session on ${name}`);
-  }
-
-  document.querySelectorAll<HTMLElement>('#serverList .server-choice-row').forEach((row) => {
-    const isSelected = row.dataset.serverId === selectedServerId;
+/** Shows the choice only while its row is visible, so the main button never surprises. */
+export function renderSelection(): void {
+  const server = selected;
+  const id = String(server?.id);
+  const rows = serverRows();
+  const hidden = !server || rows.some((row) => row.dataset.serverId === id && row.hidden);
+  ['selected-server', 'selected-server-warning', 'selected-server-actions'].forEach((region) => {
+    document.getElementById(region)?.toggleAttribute('hidden', hidden);
+  });
+  rows.forEach((row) => {
+    const isSelected = row.dataset.serverId === id;
     row.classList.toggle('is-selected', isSelected);
-    row.setAttribute('aria-selected', String(isSelected));
     const radio = row.querySelector<HTMLInputElement>('.server-choice-input');
     if (radio) radio.checked = isSelected;
   });
+  if (!server) return;
+
+  const name = serverDisplayName(server);
+  setText('selected-server-name', name);
+  setText('selected-server-endpoint', serverEndpoint(server));
+  setText('selected-server-observed', formatTime(server.observed_at, 'Unknown'));
+  setText('selected-server-map', server.map ?? 'Unknown');
+  setText(
+    'selected-server-players',
+    `${displayCount(server.humans, 'human')} · ${displayCount(server.bots, 'bot')}`
+  );
+  const prepare = document.getElementById('prepare-selected-server');
+  if (prepare instanceof HTMLAnchorElement) {
+    prepare.href = `/manage/${encodeURIComponent(id)}`;
+    prepare.textContent = `Prepare ${name}`;
+  }
 }
 
 function selectServer(serverId: string): void {
-  if (!serversById.has(serverId)) return;
-  selectedServerId = serverId;
+  selected = serversById.get(serverId) ?? selected;
   renderSelection();
 }
 
 export function registerServerChoices(servers: ServerListItem[]): void {
+  const previous = selected;
   serversById.clear();
-  // A new list starts without observations; servers that are not re-observed show "Unknown".
-  statusByServerId.clear();
   servers.forEach((server) => serversById.set(String(server.id), server));
-  if (!selectedServerId || !serversById.has(selectedServerId)) {
-    selectedServerId = servers[0] ? String(servers[0].id) : null;
+  selected = serversById.get(String(previous?.id)) ?? null;
+  if (previous && !selected) {
+    showToast(`${serverDisplayName(previous)} is no longer in your list. Choose a server.`, 'info');
+  } else if (!firstChoiceMade) {
+    selected = servers[0] ?? null;
+    firstChoiceMade = selected !== null;
   }
   renderSelection();
-}
-
-export function cacheServerStatus(serverId: string | number, status: StatusResponse): void {
-  const id = String(serverId);
-  statusByServerId.set(id, status);
-  const row = Array.from(
-    document.querySelectorAll<HTMLElement>('#serverList .server-choice-row')
-  ).find((candidate) => candidate.dataset.serverId === id);
-  const time = row?.querySelector<HTMLElement>('.server-choice-time-value');
-  if (time) time.textContent = formatObserved(status.observed_at);
-  if (selectedServerId === id) renderSelection();
 }
 
 export function initServerSelection(): void {

@@ -6,6 +6,7 @@ import type { RequestHandler } from 'express';
 import { createServerAccess } from '../../server-access/access';
 import { createMatchRouter } from './match';
 import { createControlsRouter } from './controls';
+import { createMatchRepository } from './repository';
 
 export function createGameControlRouter(
   db: Database.Database,
@@ -15,6 +16,6 @@ export function createGameControlRouter(
   const router = express.Router();
   const access = createServerAccess(db);
   router.use('/', createMatchRouter(db, rcon, isAuthenticated, access));
-  router.use('/', createControlsRouter(rcon, isAuthenticated, access));
+  router.use('/', createControlsRouter(rcon, isAuthenticated, access, createMatchRepository(db)));
   return router;
 }

@@ -1,0 +1,33 @@
+<%# Shown for a link from another website, for which the browser withholds the session cookie. %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <%- include('partials/theme-boot') %>
+  <meta name="color-scheme" content="dark light">
+  <title>3RR - Continue</title>
+  <link rel="icon" href="/3rr-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/panel.css">
+</head>
+<body>
+  <main class="auth-page route-shell route-shell--auth" id="main">
+    <div class="auth-card route-workspace">
+      <div class="panel">
+        <section class="auth-brand route-intro" aria-labelledby="brand-title">
+          <h1 class="brand-lockup" id="brand-title" aria-label="3RR">
+            <span class="brand-name">3RR</span><span class="brand-slashes" aria-hidden="true">—</span><span class="nav-product">Server control</span>
+          </h1>
+        </section>
+        <h2 class="auth-title">Continue to 3RR</h2>
+        <p>You followed a link on another website. For such links the browser leaves out your sign-in.</p>
+        <div class="btn-container">
+          <a href="<%= target %>" class="btn btn-primary">Continue</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <%- include('partials/footer') %>
+</body>
+</html>

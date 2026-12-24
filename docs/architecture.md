@@ -192,7 +192,7 @@ sequenceDiagram
     api->>db: Reload user, check server grant
     api->>api: validateSetup against the map catalog
     api->>rcon: runGameCmdSequence
-    loop exec cfg, team names, changelevel
+    loop exec cfg, game_type, game_mode, team names, changelevel
         rcon->>cs2: One command, within the 12 s deadline
         cs2-->>rcon: Reply
     end
@@ -211,8 +211,8 @@ sequenceDiagram
 - **Steps 2–4** reject the request before anything reaches the server: an unauthorized
   server, an unknown game mode, or a map that is not in the catalog for that mode returns 400
   or 403.
-- **Steps 5–7** send the mode's CFG file (`exec`), the optional team names, and the map
-  change as one sequence. A Workshop map is loaded with `host_workshop_map <id>` instead of
+- **Steps 5–7** send the mode's CFG file (`exec`), `game_type` and `game_mode`, the optional
+  team names, and the map change as one sequence. A Workshop map is loaded with `host_workshop_map <id>` instead of
   `changelevel`. If the sequence fails partway, the error lists the commands that were
   already applied.
 - **Step 8** records the *requested* setup. It is skipped only when provably nothing was
@@ -257,8 +257,14 @@ queue, reconnecting, and running the command.
 is dropped. If the command was already sent, the outcome is reported as **uncertain**. The
 panel never retries a state-changing command on its own.
 
-**Startup.** Stored servers are registered first, then four connection workers begin. The
-startup summary lists servers in database order.
+**Startup.** Stored servers are registered first, then four connection workers begin. A
+command for one server doesn't wait for the others. The startup summary lists servers in
+database order.
+
+**Failed connections.** Everyone who needs a connection to a server shares one attempt. After a
+failure, commands for that server fail at once for a few seconds instead of connecting again,
+and the panel keeps trying in the background. It remembers whether the server was unreachable
+or rejected the password.
 
 **Reusing observations.**
 
@@ -273,7 +279,8 @@ startup summary lists servers in database order.
   observations.
 
 **Fleet page load.** The navigation rail loads the server list without starting any
-observations. On the fleet page, at most four status HTTP requests run at once.
+observations. The fleet page first loads the stored list (`/api/servers?observe=0`), then one
+`/api/servers` request observes all servers side by side.
 
 ## Browser code
 
@@ -333,6 +340,8 @@ erDiagram
         int server_id FK
         text workshop_id
         text name
+        text created_at
+        text updated_at
     }
     rcon_command_history {
         int id PK
@@ -340,6 +349,7 @@ erDiagram
         int server_id FK
         text command
         int use_count
+        text created_at
         text last_used_at
     }
 ```
@@ -351,7 +361,11 @@ erDiagram
   they live in the five-second in-memory cache.
 - `rcon_command_history` keeps one row per user, server and command and counts repeats. Only
   commands sent from the console are recorded.
-- Deleting a user or server cascades to its grants, favourites and history.
+- Deleting a user or server cascades to its grants, favourites and history. Removing a shared
+  server from your own list deletes your favourites and history for it; when an administrator
+  takes the access away, they are kept in case it is given back.
+- Server ids are never reused, so a page that is still open for a deleted server cannot
+  control another one.
 
 Where in the code: [sqlite/migrations.ts](../control-plane/src/infrastructure/sqlite/migrations.ts)
 (schema), [sqlite/rconServerStore.ts](../control-plane/src/infrastructure/sqlite/rconServerStore.ts)
@@ -362,11 +376,13 @@ and [sqlite/rconHistoryRepository.ts](../control-plane/src/infrastructure/sqlite
 and users stay in SQLite.
 
 **Stored RCON passwords.** When the RCON encryption key (`RCON_SECRET_KEY`) is set, stored RCON
-passwords use the `enc:v1` format. The key is required in production. **If you change or remove
-the key without migrating the stored credentials, they can become unreadable.**
+passwords use the `enc:v1` format. The key is required in production. **Without the key, the
+stored credentials are unreadable.** To change it, follow
+[Change the RCON encryption key](../control-plane/docs/RUNBOOK.md#change-the-rcon-encryption-key).
 
-**Updater and bootstrap data.** The updater writes only its host configuration, lock directory,
-and log, plus the CS2 installation and service during an update. Bootstrap output and CS2's
+**Updater and bootstrap data.** The updater reads its host configuration and writes only its lock
+and restore marker in `/run`, its log, short-lived temporary files, and the CS2 installation
+and service during an update. Bootstrap output and CS2's
 own runtime files are files on your server, not panel data.
 
 ## Deployment, startup, and shutdown
@@ -381,16 +397,15 @@ own runtime files are files on your server, not panel data.
 
 1. Apply compatible database migrations. No request is served before this finishes.
 2. Connect to Redis.
-3. Set up sessions and rate limits.
-4. Start the RCON services.
+3. Create the RCON services, which connect to the stored servers in the background.
+4. Set up sessions and rate limits, then accept requests.
 
 **Shutdown.** `SIGTERM` or `SIGINT` starts a graceful shutdown of HTTP, RCON, Redis, and
 SQLite, with a 15-second deadline.
 
 **Health endpoint.** `GET /api/health` reports only whether the **panel process** is alive and
 ready. It says nothing about the updater, the CS2 servers, or the deployment as a whole. The
-Compose example defines no health check for the panel; deployment checks call the endpoint
-separately. Details are in the [runbook](../control-plane/docs/RUNBOOK.md#health-checks-and-shutdown).
+panel's container image calls it as its health check. Details are in the [runbook](../control-plane/docs/RUNBOOK.md#health-checks-and-shutdown).
 
 Where in the code: [src/main.ts](../control-plane/src/main.ts) (startup order),
 [src/app/lifecycle.ts](../control-plane/src/app/lifecycle.ts) (shutdown),
@@ -405,10 +420,12 @@ at 07:00; you can also run it by hand. Each run goes through these states:
 ```mermaid
 stateDiagram-v2
     [*] --> Preflight: timer or manual run
-    Preflight --> [*]: prerequisite missing, exit 1
+    Preflight --> [*]: prerequisite or service unknown, exit 1
     Preflight --> CompareBuilds: config valid, lock taken
     CompareBuilds --> [*]: up-to-date, exit 0
-    CompareBuilds --> [*]: remote unknown, exit 1
+    CompareBuilds --> StartService: up-to-date, an earlier run left it stopped
+    CompareBuilds --> [*]: local or remote unknown, exit 1
+    CheckSpace --> [*]: too little space, exit 1
     CompareBuilds --> CheckSpace: update-required
     CheckSpace --> [*]: dry run, exit 0
     CheckSpace --> StopService
@@ -416,6 +433,7 @@ stateDiagram-v2
     SteamCMDUpdate --> StartService: this run stopped it
     SteamCMDUpdate --> VerifyBuild: it was already stopped
     StartService --> VerifyBuild
+    StartService --> [*]: not active or not staying up, exit 1
     VerifyBuild --> [*]: buildid matches remote, exit 0
     VerifyBuild --> [*]: buildid unchanged or wrong, exit 1
 ```
@@ -425,9 +443,11 @@ stateDiagram-v2
   stopping the server**.
 - With `--status` the run stops after CompareBuilds and exits 0 (up to date), 10 (update
   available) or 1 (unknown). It does not take the lock.
-- **StartService** runs only if this run stopped the service. A server that was stopped on
-  purpose stays stopped.
-- Every `systemctl` and SteamCMD call has a timeout, and `systemctl` calls are retried.
+- **StartService** runs only if an updater run stopped the service. A marker in `/run`
+  remembers this for the next run if the current one is killed. A server that was stopped
+  on purpose stays stopped.
+- Every `systemctl` and SteamCMD call has a timeout and is retried, except after a timeout
+  of SteamCMD.
 
 Where in the code: [host-updater/3rr-update.sh](../host-updater/3rr-update.sh) (main flow, at
 `Main Execution Flow`), [lib/operations.sh](../host-updater/lib/operations.sh)
@@ -437,16 +457,18 @@ Where in the code: [host-updater/3rr-update.sh](../host-updater/3rr-update.sh) (
 
 ## Build, checks, and release
 
-Nothing is deployed automatically. CI checks pull requests, and the demo and releases are
-published by hand.
+Nothing is deployed automatically. General CI runs by itself only for Dependabot's pull
+requests; for other branches a maintainer dispatches it. CodeQL and the secret scan run for
+every pull request to `main`, and the demo and releases are published by hand.
 
 ```mermaid
 flowchart LR
-    pr["Pull request to main"] --> jobs
+    pr["Dependabot PR or manual dispatch"] --> jobs
+    anypr["Any pull request to main"] --> gate
     subgraph ci ["ci.yml"]
         jobs["5 jobs: verify.sh --only section"] --> gate["verify gate"]
     end
-    pr -.-> scans["codeql.yml, secret-scan.yml"]
+    anypr -.-> scans["codeql.yml, secret-scan.yml"]
     dispatch["Manual dispatch"] --> demo
     subgraph pages ["pages.yml"]
         demo["verify.mjs"] --> stage["Stage demo files"] --> deploy["deploy-pages"]
@@ -458,7 +480,8 @@ flowchart LR
 
 - **ci.yml** runs the same `scripts/verify.sh` sections you run locally (`shared`,
   `control-plane`, `docker`, `host-updater`, `bootstrap`) as parallel jobs. The `verify` job
-  passes only when all five pass. CodeQL and the secret scan also run on pushes to `main`.
+  passes only when all five ran and passed. CodeQL and the secret scan also run on pushes to `main`,
+  and the secret scan reads the full history once a week.
 - **pages.yml** publishes only the static `design-preview/` demo and the screenshots, and
   only from the default branch. It never contains panel code that talks to a server.
 - **Releases** follow the [release checklist](RELEASING.md). No container image or npm

@@ -1,14 +1,14 @@
-# Export runtime variables from a local env file before `docker compose up`, or
-# pass them explicitly with `docker compose --env-file ./server.env ...`.
-# Generate administrator bootstrap assets into `./bootstrap/` with
-# `server-bootstrap/scripts/bootstrap-admins.sh`.
+# Copy server-bootstrap/env/server.env.example to deploy/compose/server.env, fill it in
+# and pass it with `docker compose --env-file`. The administrator files come from
+# server-bootstrap/scripts/bootstrap-admins.sh. See docs/workflows/provision-server.md.
+name: 3rr-cs2
+
 services:
   cs2-runtime:
     # Set CS2_IMAGE to a reviewed immutable reference such as
     # registry.example/cs2@sha256:<64 hex characters>. No digest is supplied
     # here because operators must select and record the artifact they tested.
     image: "${CS2_IMAGE:?Set CS2_IMAGE to a reviewed immutable image reference with a sha256 digest}"
-    container_name: cs2-runtime
     entrypoint:
       - /bin/bash
       - /opt/3rr/server-start.sh
@@ -35,8 +35,24 @@ services:
       - cs2-runtime-data:/home/steam/cs2-dedicated
       - ../../server-bootstrap/scripts/server-start.sh:/opt/3rr/server-start.sh:ro
       - ../../server-bootstrap/assets/cfg:/opt/3rr/cfg-assets:ro
-      - ./bootstrap:/bootstrap:ro
+      # A missing directory is an error; Docker would create it as root.
+      - type: bind
+        source: ./bootstrap
+        target: /bootstrap
+        read_only: true
+        bind:
+          create_host_path: false
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   cs2-runtime-data:
+    # The name from before the project had one of its own. Set another one for a second
+    # server on the same host.
+    name: ${CS2_DATA_VOLUME:-compose_cs2-runtime-data}

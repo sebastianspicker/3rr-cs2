@@ -7,6 +7,8 @@ export interface CommandRecall {
   older(currentValue: string): string | null;
   newer(): string | null;
   reset(): void;
+  /** Forgets everything, for a cleared history. */
+  clear(): void;
 }
 
 export function createCommandRecall(): CommandRecall {
@@ -42,6 +44,12 @@ export function createCommandRecall(): CommandRecall {
       return position === -1 ? draft : (merged[position] ?? null);
     },
     reset() {
+      position = -1;
+    },
+    clear() {
+      stored = [];
+      sessionSent = [];
+      rebuild();
       position = -1;
     },
   };

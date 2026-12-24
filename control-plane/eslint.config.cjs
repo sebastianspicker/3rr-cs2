@@ -25,6 +25,20 @@ module.exports = tseslint.config(
     ...cfg,
     files: ['**/*.ts'],
   })),
+  // A promise that nobody waits for hides its error.
+  {
+    files: ['**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        project: ['./tsconfig.json', './tsconfig.client.json'],
+        tsconfigRootDir: __dirname,
+      },
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+    },
+  },
   {
     files: ['**/*.ts'],
     ignores: ['web/client/**'],
@@ -59,13 +73,11 @@ module.exports = tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
     },
   },
-  // Hand-written client JavaScript: browser globals
+  // Scripts and configuration
   {
-    files: ['web/client/static/**/*.js'],
+    files: ['**/*.{js,cjs,mjs}'],
     languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'script',
-      globals: globals.browser,
+      globals: globals.node,
     },
     rules: {
       ...sharedRules,
@@ -73,19 +85,10 @@ module.exports = tseslint.config(
       'no-undef': 'error',
     },
   },
-  // JavaScript files: standard rules only
   {
     files: ['**/*.js'],
-    ignores: ['web/client/static/**'],
     languageOptions: {
-      ecmaVersion: 'latest',
-      sourceType: 'script',
-      globals: globals.node,
-    },
-    rules: {
-      ...sharedRules,
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', ignoreRestSiblings: true }],
-      'no-undef': 'error',
+      sourceType: 'commonjs',
     },
   }
 );

@@ -14,6 +14,9 @@ Builds, from <git-ref> (default: HEAD):
   3rr-control-plane-<version>.cdx.json CycloneDX SBOM of the panel's production dependencies
   SHA256SUMS                           checksums of both files
 
+Two runs for one commit with the same tools give the same files. A tag must be named
+after the version it contains.
+
 <output-dir> must not exist yet, or must be empty. Nothing is published.
 EOF
 }
@@ -43,6 +46,11 @@ if [[ ! "${version}" =~ ^[0-9A-Za-z.+-]+$ ]]; then
   exit 1
 fi
 
+if git -C "${ROOT}" show-ref --verify --quiet "refs/tags/${REF}" && [[ "${REF}" != "v${version}" ]]; then
+  printf 'Tag %s contains version %s; expected the tag v%s\n' "${REF}" "${version}" "${version}" >&2
+  exit 1
+fi
+
 # The SBOM describes the lockfile of the checked-out control plane, so it must match the ref.
 # Check before writing anything, so a refused run leaves the output directory empty.
 if ! git -C "${ROOT}" diff --quiet "${commit}" -- control-plane/package.json control-plane/package-lock.json; then
@@ -51,7 +59,11 @@ if ! git -C "${ROOT}" diff --quiet "${commit}" -- control-plane/package.json con
 fi
 
 # Build the SBOM before creating anything, so a failing npm leaves the output directory empty.
-sbom_json="$(cd "${ROOT}/control-plane" && npm sbom --sbom-format cyclonedx --omit dev)"
+# It lists the lockfile, not what happens to be installed; npm's random serial number and the
+# time of the run would make every SBOM different.
+commit_date="$(TZ=UTC git -C "${ROOT}" show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "${commit}")"
+sbom_json="$(cd "${ROOT}/control-plane" && npm sbom --package-lock-only --sbom-format cyclonedx --omit dev \
+  | jq --arg date "${commit_date}" 'del(.serialNumber) | .metadata.timestamp = $date')"
 
 mkdir -p -- "${OUT_DIR}"
 # git -C resolves relative paths against ROOT, so pin the directory the caller meant.

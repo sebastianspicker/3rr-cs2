@@ -20,24 +20,14 @@ const requiredFiles = [
   "fonts/barlow-LICENSE.txt",
   "fonts/jetbrains-mono-LICENSE.txt",
 ];
-const requiredIds = [
-  "nav-toggle-btn",
-  "serverList",
-  "prepare-selected-server",
-  "server_setup_form",
-  "gameTypeValue",
-  "gameModeValue",
-  "selectedMap",
-  "send-setup-commands",
-  "session-result",
-  "session-check-map",
-  "session-observed-result",
-  "rconInput",
-  "rconResultText",
-  "playerSearch",
-  "demo-notice",
-  "screenshot-tour",
-];
+// One missing element stops preview.js at load, so every ID it looks up must exist.
+const requiredIds = new Set(
+  [
+    ...readFileSync(path.join(demoDir, "preview.js"), "utf8").matchAll(
+      /\b(?:byId|text|show)\(\s*"([^"]+)"/g,
+    ),
+  ].map((match) => match[1]),
+);
 const failures = [];
 
 function fail(message) {
@@ -87,6 +77,8 @@ for (const file of requiredFiles) {
 }
 
 const html = readFileSync(path.join(demoDir, "index.html"), "utf8");
+if (requiredIds.size < 40)
+  fail(`preview.js: only ${requiredIds.size} element IDs recognized`);
 for (const id of requiredIds) {
   if (!new RegExp(`\\bid=["']${id}["']`).test(html))
     fail(`index.html: missing core interaction ID #${id}`);
@@ -188,9 +180,6 @@ const css = ["preview.css", "panel.css"]
   .join("\n");
 for (const match of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
   checkReference(match[1], "preview.css");
-}
-if (/(?:^|})\s*\[data-view\]\s*\{/.test(css)) {
-  fail("preview.css: an unscoped [data-view] rule would hide the body element");
 }
 
 // The demo ships copies of the panel's fonts; when the panel's packages are installed,

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { RequestHandler } from 'express';
 import { parseConVarValue, parseIntBody } from '../../../integrations/rcon';
 import type { createGameRouteFactories } from './gameRouteFactories';
+import type { MatchRepository } from './repository';
 import { createRouteRateLimit } from '../../../shared/routeRateLimit';
 
 const routeRateLimit = createRouteRateLimit();
@@ -60,20 +61,17 @@ function registerPracticeToggles(
 function registerRespawnRoute(
   router: Router,
   isAuthenticated: RequestHandler,
-  { makeFixedTemplateSequenceRoute }: GameRouteFactories
+  { makeValueSequenceRoute }: GameRouteFactories
 ): void {
   router.post(
     '/api/respawn-toggle',
     isAuthenticated,
-    makeFixedTemplateSequenceRoute({
+    makeValueSequenceRoute({
       action: 'respawn-toggle',
       parseValue: parseConVarValue,
       allowlist: [0, 1],
       invalidValueMessage: 'value must be 0 or 1',
-      commandTemplates: [
-        { command: 'mp_respawn_on_death_ct' },
-        { command: 'mp_respawn_on_death_t' },
-      ],
+      toCommands: (value) => [`mp_respawn_on_death_ct ${value}`, `mp_respawn_on_death_t ${value}`],
       successMessage: (value) => `Respawn command sequence sent with value ${value}.`,
     })
   );
@@ -82,7 +80,8 @@ function registerRespawnRoute(
 function registerPracticeValueRoutes(
   router: Router,
   isAuthenticated: RequestHandler,
-  { makeFixedTemplateSequenceRoute, makePresetRoute }: GameRouteFactories
+  repository: MatchRepository,
+  { makeValueSequenceRoute, makePresetRoute }: GameRouteFactories
 ): void {
   router.post(
     '/api/infinite-ammo-toggle',
@@ -98,16 +97,19 @@ function registerPracticeValueRoutes(
   router.post(
     '/api/set-startmoney',
     isAuthenticated,
-    makeFixedTemplateSequenceRoute({
+    makeValueSequenceRoute({
       action: 'set-startmoney',
       parseValue: (value) => parseIntBody(value),
       allowlist: [0, 800, 1600, 3200, 16000],
       invalidValueMessage: 'value must be one of: 0, 800, 1600, 3200, 16000',
-      commandTemplates: [
-        { command: 'mp_startmoney' },
-        { command: 'mp_maxmoney', valueForCommand: (value) => Math.max(value, 16000) },
-      ],
-      successMessage: (value) => `Start money command sequence sent with value ${value}.`,
+      toCommands: (value, serverId) => {
+        const money = `mp_startmoney ${value}`;
+        if (value === 0) return [money];
+        // Many modes play with a limit of 0, which would swallow the money. Wingman's is 8000.
+        const wingman = repository.findRequestedMode(serverId) === 'wingman';
+        return [`mp_maxmoney ${wingman && value <= 8000 ? 8000 : 16000}`, money];
+      },
+      successMessage: (value) => `Start money commands sent with value ${value}.`,
     })
   );
 }
@@ -115,7 +117,7 @@ function registerPracticeValueRoutes(
 function registerBotDifficultyAndRoundTimeRoutes(
   router: Router,
   isAuthenticated: RequestHandler,
-  { makeFixedTemplateSequenceRoute, makePresetRoute }: GameRouteFactories
+  { makeValueSequenceRoute, makePresetRoute }: GameRouteFactories
 ): void {
   router.post(
     '/api/bot-difficulty',
@@ -126,12 +128,12 @@ function registerBotDifficultyAndRoundTimeRoutes(
   router.post(
     '/api/set-roundtime',
     isAuthenticated,
-    makeFixedTemplateSequenceRoute({
+    makeValueSequenceRoute({
       action: 'set-roundtime',
       parseValue: (value) => parseIntBody(value),
       allowlist: [1, 2, 5, 60],
       invalidValueMessage: 'value must be one of: 1, 2, 5, 60',
-      commandTemplates: [{ command: 'mp_roundtime' }, { command: 'mp_roundtime_defuse' }],
+      toCommands: (value) => [`mp_roundtime ${value}`, `mp_roundtime_defuse ${value}`],
       successMessage: (value) => `Round time command sequence sent with value ${value} min.`,
     })
   );
@@ -179,11 +181,12 @@ function registerPracticeBotRoutes(
 export function registerPracticeControls(
   router: Router,
   isAuthenticated: RequestHandler,
+  repository: MatchRepository,
   factories: GameRouteFactories
 ): void {
   registerPracticeToggles(router, isAuthenticated, factories);
   registerRespawnRoute(router, isAuthenticated, factories);
-  registerPracticeValueRoutes(router, isAuthenticated, factories);
+  registerPracticeValueRoutes(router, isAuthenticated, repository, factories);
   registerBotDifficultyAndRoundTimeRoutes(router, isAuthenticated, factories);
   registerPracticeBotRoutes(router, isAuthenticated, factories);
 }

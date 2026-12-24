@@ -4,10 +4,11 @@ import type { ServerListItem } from './serverTypes';
 export type ServerStatus = 'connected' | 'disconnected' | 'unknown' | 'error';
 
 export function serverStatus(server: ServerListItem): ServerStatus {
-  return server.status ?? (server.connected && server.authenticated ? 'connected' : 'disconnected');
+  return server.status;
 }
 
 export function serverStatusLabel(server: ServerListItem): string {
+  if (server.checking) return 'Checking…';
   if (server.timed_out) return 'Status timed out';
   const labels: Record<ServerStatus, string> = {
     connected: 'Connected',

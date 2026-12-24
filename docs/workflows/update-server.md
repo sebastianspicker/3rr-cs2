@@ -15,7 +15,8 @@ Run these steps on the Linux host where systemd manages the CS2 service.
    ```
 
 2. Configure `/opt/3rr/apps/maintain/updater/3rr-update.conf`.
-3. Run a dry run before enabling automation:
+3. Run a dry run before enabling automation. It also checks that systemd knows the
+   configured service:
 
    ```bash
    sudo /opt/3rr/apps/maintain/updater/3rr-update.sh \
@@ -26,7 +27,8 @@ Run these steps on the Linux host where systemd manages the CS2 service.
    service and updater log. If SteamCMD cannot determine the public build, the
    updater must leave the service running.
 5. Install `deploy/systemd/3rr-update.service` and
-   `deploy/systemd/3rr-update.timer`, then run `sudo systemctl daemon-reload`.
+   `deploy/systemd/3rr-update.timer`, then run `sudo systemctl daemon-reload`. Install
+   `deploy/logrotate/3rr-update` as `/etc/logrotate.d/3rr-update`.
 6. Enable the timer only after the supervised update succeeds:
 
    ```bash
@@ -35,3 +37,21 @@ Run these steps on the Linux host where systemd manages the CS2 service.
 
 `/api/health` reports the control plane's readiness. Check the updater's log and
 systemd status separately.
+
+## Update the Compose runtime
+
+The host updater covers a CS2 server that systemd manages. For the Compose example, stop the
+server, run SteamCMD on its volume, and start it again. The SteamCMD path is the one of
+images built on `cm2network/steamcmd`:
+
+```bash
+docker compose --env-file deploy/compose/server.env \
+  -f deploy/compose/server-runtime.compose.yaml stop cs2-runtime
+docker compose --env-file deploy/compose/server.env \
+  -f deploy/compose/server-runtime.compose.yaml \
+  run --rm --no-deps --entrypoint /home/steam/steamcmd/steamcmd.sh cs2-runtime \
+  +force_install_dir /home/steam/cs2-dedicated +login anonymous \
+  +app_update 730 validate +quit
+docker compose --env-file deploy/compose/server.env \
+  -f deploy/compose/server-runtime.compose.yaml up -d cs2-runtime
+```

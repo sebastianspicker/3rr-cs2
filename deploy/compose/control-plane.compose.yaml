@@ -1,8 +1,6 @@
-# Copy `../../control-plane/.env.example` to a local env file such as
-# `./panel.env`, set real secrets there, then export them or pass
-# `docker compose --env-file ./panel.env ...`. REDIS_PASSWORD is required;
-# generate it with `openssl rand -hex 32` (it is embedded in REDIS_URL, so
-# keep it URL-safe).
+# Copy control-plane/.env.example to deploy/compose/panel.env, set the secrets there and
+# pass the file with `docker compose --env-file`. REDIS_PASSWORD is part of REDIS_URL, so
+# keep it URL-safe, for example the output of `openssl rand -hex 32`.
 services:
   panel:
     build:
@@ -13,12 +11,28 @@ services:
     environment:
       PORT: 3000
       DB_PATH: /home/container/data/3rr.db
-      SESSION_SECRET: ${SESSION_SECRET:-}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET}
       REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379}
-      RCON_SECRET_KEY: ${RCON_SECRET_KEY:-}
+      RCON_SECRET_KEY: ${RCON_SECRET_KEY:?Set RCON_SECRET_KEY}
       # Keep false when the published port is reachable directly. Set 1 only
       # when every request is guaranteed to traverse one trusted proxy hop.
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      # A key without a value is passed on when it is set and left out otherwise.
+      # SESSION_COOKIE_SECURE is missing on purpose: this example needs HTTPS.
+      ALLOW_DEFAULT_CREDENTIALS:
+      DEFAULT_USERNAME:
+      DEFAULT_PASSWORD:
+      RCON_SECRET_KEY_PREVIOUS:
+      SESSION_COOKIE_SAMESITE:
+      SESSION_COOKIE_NAME:
+      SESSION_MAX_AGE_MS:
+      RCON_COMMAND_TIMEOUT_MS:
+      RCON_TOTAL_DEADLINE_MS:
+      RCON_MAX_QUEUED_PER_SERVER:
+      RCON_MAX_QUEUED_GLOBAL:
+      RCON_STARTUP_CONCURRENCY:
+      HEALTHCHECK_VERBOSE:
+      LOG_LEVEL:
     ports:
       - "${PANEL_BIND_ADDRESS:-127.0.0.1}:3000:3000"
     volumes:
@@ -27,15 +41,25 @@ services:
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=64m
+    init: true
+    # The panel finishes running work for up to 15 seconds before it exits.
+    stop_grace_period: 20s
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     deploy:
       resources:
         limits:
           memory: 512m
 
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command:
       [
         "redis-server",
@@ -61,6 +85,11 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   panel-data:

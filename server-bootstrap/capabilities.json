@@ -1,15 +1,35 @@
 {
   "schemaVersion": 1,
   "shippedCfg": [
-    { "id": "1v1arenas", "path": "assets/cfg/1v1arenas.cfg" },
+    {
+      "id": "1v1arenas",
+      "path": "assets/cfg/1v1arenas.cfg",
+      "requiresServerSupport": "plugin"
+    },
     { "id": "bhop", "path": "assets/cfg/bhop.cfg" },
-    { "id": "ctf", "path": "assets/cfg/ctf.cfg" },
+    {
+      "id": "ctf",
+      "path": "assets/cfg/ctf.cfg",
+      "requiresServerSupport": "plugin-or-map"
+    },
     { "id": "deathmatch", "path": "assets/cfg/deathmatch.cfg" },
-    { "id": "deathrun", "path": "assets/cfg/deathrun.cfg" },
-    { "id": "gungame", "path": "assets/cfg/gungame.cfg" },
+    {
+      "id": "deathrun",
+      "path": "assets/cfg/deathrun.cfg",
+      "requiresServerSupport": "plugin-or-map"
+    },
+    {
+      "id": "gungame",
+      "path": "assets/cfg/gungame.cfg",
+      "requiresServerSupport": "plugin"
+    },
     { "id": "knife", "path": "assets/cfg/knife.cfg" },
     { "id": "live-wingman", "path": "assets/cfg/live_wingman.cfg" },
-    { "id": "oitc", "path": "assets/cfg/oitc.cfg" },
+    {
+      "id": "oitc",
+      "path": "assets/cfg/oitc.cfg",
+      "requiresServerSupport": "plugin"
+    },
     {
       "id": "random-rounds-off",
       "path": "assets/cfg/random_rounds_off.cfg",

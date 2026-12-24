@@ -15,17 +15,17 @@
   <a class="skip-link" href="#main">Skip to main content</a>
   <div class="shell ops-shell">
     <%- include('partials/navbar') %>
-  <main class="container main workbench route-shell route-shell--admin" id="main">
+  <main class="container main workbench route-shell route-shell--admin" id="main" data-user-id="<%= currentUserId %>">
     <div class="page-header route-header">
       <div>
         <h1>Users</h1>
-        <p>Manage operator accounts and their initial server access.</p>
+        <p>Manage accounts, server access and roles.</p>
       </div>
     </div>
     <div class="route-workspace route-workspace--split">
       <section class="panel route-main" aria-labelledby="user-list-heading">
         <div class="panel-header">
-          <h2 id="user-list-heading">Operator accounts</h2>
+          <h2 id="user-list-heading">Accounts</h2>
           <button type="button" id="refresh-users" class="btn btn-secondary btn-sm">Refresh</button>
         </div>
         <div id="user-list-status" class="alert mb-3" role="status" aria-live="polite" hidden></div>
@@ -36,26 +36,59 @@
                 <th scope="col">ID</th>
                 <th scope="col">Username</th>
                 <th scope="col">Role</th>
+                <th scope="col">Servers</th>
                 <th scope="col">Actions</th>
               </tr>
             </thead>
-            <tbody id="user-table-body"><tr><td colspan="4">Loading users…</td></tr></tbody>
+            <tbody id="user-table-body"><tr><td colspan="5">Loading users…</td></tr></tbody>
           </table>
         </div>
+
+        <section id="edit-user" class="user-editor" aria-labelledby="edit-user-heading" hidden>
+          <div class="panel-header">
+            <h2 id="edit-user-heading" tabindex="-1">Edit user</h2>
+            <button type="button" id="edit-user-close" class="btn btn-ghost btn-sm">Close</button>
+          </div>
+          <div id="edit-user-status" class="alert mb-3" role="status" aria-live="polite" hidden></div>
+          <fieldset class="user-access">
+            <legend class="form-label">Server access</legend>
+            <% if (servers.length > 0) { %>
+              <p class="form-help">Changes apply at once.</p>
+              <% servers.forEach(function (server) { %>
+                <label class="check-row"><input type="checkbox" data-server-id="<%= server.id %>"> <%= server.serverIP %>:<%= server.serverPort %></label>
+              <% }) %>
+            <% } else { %>
+              <p class="form-help">Add a server to your own list first. You can share only servers that you can use.</p>
+            <% } %>
+            <p id="edit-user-other-servers" class="form-help" hidden></p>
+          </fieldset>
+          <form id="reset-password-form" method="post" action="/api/users/reset-password">
+            <label for="reset-password" class="form-label">New password</label>
+            <div class="input-row">
+              <input type="password" id="reset-password" name="newPassword" class="form-control" required minlength="12" autocomplete="new-password" aria-describedby="reset-password-help">
+              <button type="submit" class="btn btn-secondary">Set password</button>
+            </div>
+            <p class="form-help" id="reset-password-help">12 to 72 characters. The user is signed out everywhere.</p>
+          </form>
+          <div class="btn-container">
+            <button type="button" id="edit-user-role" class="btn btn-secondary">Make administrator</button>
+            <button type="button" id="edit-user-delete" class="btn btn-danger">Delete user</button>
+          </div>
+        </section>
       </section>
 
       <section class="panel route-aside" aria-labelledby="add-user-heading">
         <div class="panel-header">
           <h2 id="add-user-heading">Add user</h2>
         </div>
-        <p class="form-help">New accounts are operators. Optionally grant access to one server when creating the account.</p>
-        <form id="add-user-form">
+        <p class="form-help">New accounts are operators. Use Edit in the list to change access and role later.</p>
+        <form id="add-user-form" method="post" action="/api/users/add">
           <div class="mb-3">
             <label for="new-username" class="form-label">Username</label>
-            <input type="text" id="new-username" name="username" class="form-control" required maxlength="255" autocomplete="off">
+            <input type="text" id="new-username" name="username" class="form-control" required maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">
           </div>
           <div class="mb-3">
-            <label for="new-user-password" class="form-label">Password <span class="text-muted">(min 12 characters)</span></label>
+            <label for="new-user-password" class="form-label">Password <span class="text-muted">(12 to 72 characters)</span></label>
             <input type="password" id="new-user-password" name="password" class="form-control" required minlength="12" autocomplete="new-password">
           </div>
           <% if (servers.length > 0) { %>
@@ -78,233 +111,5 @@
   </div>
   <%- include('partials/footer') %>
   <script src="/js/console.js"></script>
-  <script nonce="<%= cspNonce %>">
-    (function () {
-      var csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-      var currentUserId = <%= currentUserId %>;
-
-      // Same-origin JSON request: bounded by a timeout, tolerant of non-JSON bodies, and
-      // redirecting to the login page when the session has expired (401).
-      var requestTimeoutMs = 15000;
-      function requestJson(url, init) {
-        var controller = new AbortController();
-        var timer = setTimeout(function () { controller.abort(); }, requestTimeoutMs);
-        init.signal = controller.signal;
-        return fetch(url, init)
-          .then(function (res) {
-            return res.text().then(function (text) {
-              var body = {};
-              try { body = text ? JSON.parse(text) : {}; } catch (parseError) { body = {}; }
-              if (!body || typeof body !== 'object') body = {};
-              // Only the session check's own 401 means "signed out"; a route may use 401 for
-              // other reasons (a wrong current password, for example).
-              if (res.status === 401 && body.error === 'Unauthorized') {
-                window.location.assign('/?expired=1');
-                body.error = 'Session expired. Redirecting to sign in…';
-              }
-              return { ok: res.ok, status: res.status, body: body };
-            });
-          })
-          .finally(function () { clearTimeout(timer); });
-      }
-      function requestErrorMessage(err, fallback) {
-        return err && err.name === 'AbortError' ? 'The request timed out.' : fallback;
-      }
-
-      function setStatus(el, message, tone) {
-        el.textContent = message;
-        el.className = 'alert mb-3 alert-' + tone;
-        el.hidden = false;
-      }
-
-      // Accessible confirm dialog matching the .cs-modal component used elsewhere in the panel,
-      // since this page loads a standalone inline script rather than the bundled console.js.
-      function showConfirm(message) {
-        return new Promise(function (resolve) {
-          var overlay = document.createElement('div');
-          overlay.className = 'cs-modal-overlay';
-          var modal = document.createElement('div');
-          modal.className = 'cs-modal';
-          var msgEl = document.createElement('p');
-          msgEl.className = 'cs-modal-message';
-          msgEl.textContent = message;
-          var actions = document.createElement('div');
-          actions.className = 'cs-modal-actions';
-          var cancelBtn = document.createElement('button');
-          cancelBtn.className = 'btn btn-secondary cs-modal-cancel';
-          cancelBtn.textContent = 'Cancel';
-          var confirmBtn = document.createElement('button');
-          confirmBtn.className = 'btn btn-danger cs-modal-confirm';
-          confirmBtn.textContent = 'Delete user';
-          actions.append(cancelBtn, confirmBtn);
-          modal.append(msgEl, actions);
-          overlay.appendChild(modal);
-          document.body.appendChild(overlay);
-          overlay.setAttribute('role', 'dialog');
-          overlay.setAttribute('aria-modal', 'true');
-          overlay.setAttribute('aria-labelledby', 'cs-modal-msg');
-          msgEl.id = 'cs-modal-msg';
-          var previouslyFocused = document.activeElement;
-          cancelBtn.focus();
-          var focusable = [cancelBtn, confirmBtn];
-          function keyHandler(e) {
-            if (e.key === 'Escape') {
-              cleanup(false);
-            } else if (e.key === 'Tab') {
-              e.preventDefault();
-              var idx = document.activeElement === cancelBtn ? 0 : 1;
-              var next = e.shiftKey ? (idx - 1 + focusable.length) % focusable.length : (idx + 1) % focusable.length;
-              focusable[next].focus();
-            }
-          }
-          function cleanup(result) {
-            cancelBtn.disabled = true;
-            confirmBtn.disabled = true;
-            document.removeEventListener('keydown', keyHandler);
-            overlay.remove();
-            if (previouslyFocused && previouslyFocused.focus) previouslyFocused.focus();
-            resolve(result);
-          }
-          cancelBtn.addEventListener('click', function () { cleanup(false); });
-          confirmBtn.addEventListener('click', function () { cleanup(true); });
-          overlay.addEventListener('click', function (e) { if (e.target === overlay) cleanup(false); });
-          document.addEventListener('keydown', keyHandler);
-        });
-      }
-
-      var userListGeneration = 0;
-      async function loadUsers() {
-        var generation = ++userListGeneration;
-        var table = document.getElementById('user-table');
-        table.setAttribute('aria-busy', 'true');
-        try {
-          var res = await requestJson('/api/users/list', {
-            headers: { 'x-csrf-token': csrfToken }
-          });
-          var data = res.body;
-          if (generation !== userListGeneration) return;
-          if (!res.ok || !Array.isArray(data.users)) throw new Error(data.error || 'Failed to load users.');
-          document.getElementById('user-list-status').hidden = true;
-          var tbody = document.getElementById('user-table-body');
-          tbody.textContent = '';
-          data.users.forEach(function (user) {
-            var tr = document.createElement('tr');
-            var role = user.is_admin ? 'Admin' : 'Operator';
-
-            var idCell = document.createElement('td');
-            idCell.textContent = user.id;
-            tr.appendChild(idCell);
-
-            var usernameCell = document.createElement('td');
-            usernameCell.textContent = user.username;
-            tr.appendChild(usernameCell);
-
-            var roleCell = document.createElement('td');
-            roleCell.textContent = role;
-            tr.appendChild(roleCell);
-
-            var actionCell = document.createElement('td');
-            if (user.id === currentUserId) {
-              var currentMarker = document.createElement('span');
-              currentMarker.className = 'text-muted small';
-              currentMarker.textContent = '(you)';
-              actionCell.appendChild(currentMarker);
-            } else {
-              var deleteBtn = document.createElement('button');
-              deleteBtn.className = 'btn btn-sm btn-danger';
-              deleteBtn.dataset.userid = user.id;
-              deleteBtn.dataset.username = user.username;
-              deleteBtn.textContent = 'Delete';
-              deleteBtn.setAttribute('aria-label', 'Delete user ' + user.username);
-              actionCell.appendChild(deleteBtn);
-            }
-            tr.appendChild(actionCell);
-            tbody.appendChild(tr);
-          });
-          tbody.querySelectorAll('[data-userid]').forEach(function (btn) {
-            btn.addEventListener('click', async function () {
-              var userId = parseInt(btn.getAttribute('data-userid'), 10);
-              var username = btn.getAttribute('data-username');
-              var confirmed = await showConfirm('Delete user "' + username + '"? This cannot be undone.');
-              if (!confirmed) return;
-              var status = document.getElementById('user-list-status');
-              btn.disabled = true;
-              try {
-                var r = await requestJson('/api/users/delete', {
-                  method: 'POST',
-                  headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
-                  body: JSON.stringify({ userId: userId })
-                });
-                var d = r.body;
-                if (r.ok) {
-                  // loadUsers hides this status element, so report after it.
-                  await loadUsers();
-                  setStatus(status, 'User deleted.', 'success');
-                } else if (d.user_deleted === true) {
-                  // The user is gone but a follow-up step failed; refresh the list and say why.
-                  await loadUsers();
-                  setStatus(status, d.error || 'User deleted, but a follow-up step failed.', 'danger');
-                } else {
-                  setStatus(status, d.error || 'Failed to delete user.', 'danger');
-                }
-              } catch (err) {
-                setStatus(status, requestErrorMessage(err, 'Network error.'), 'danger');
-              } finally {
-                btn.disabled = false;
-              }
-            });
-          });
-        } catch (err) {
-          if (generation === userListGeneration) {
-            setStatus(document.getElementById('user-list-status'), 'Users could not be loaded. Use Refresh to try again.', 'danger');
-          }
-        } finally {
-          if (generation === userListGeneration) table.setAttribute('aria-busy', 'false');
-        }
-      }
-
-      loadUsers();
-      document.getElementById('refresh-users').addEventListener('click', async function (event) {
-        event.currentTarget.disabled = true;
-        await loadUsers();
-        document.getElementById('refresh-users').disabled = false;
-      });
-
-      document.getElementById('add-user-form').addEventListener('submit', async function (e) {
-        e.preventDefault();
-        var status = document.getElementById('add-user-status');
-        var username = document.getElementById('new-username').value;
-        var password = document.getElementById('new-user-password').value;
-        var serverSelect = document.getElementById('new-user-server');
-        var submitButton = document.getElementById('add-user-submit');
-        var payload = { username: username, password: password };
-        if (serverSelect && serverSelect.value) {
-          payload.serverId = parseInt(serverSelect.value, 10);
-        }
-        status.hidden = true;
-        submitButton.disabled = true;
-        submitButton.textContent = 'Adding…';
-        try {
-          var res = await requestJson('/api/users/add', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
-            body: JSON.stringify(payload)
-          });
-          if (res.ok) {
-            setStatus(status, 'User created.', 'success');
-            e.target.reset();
-            await loadUsers();
-          } else {
-            setStatus(status, res.body.error || 'Failed to create user.', 'danger');
-          }
-        } catch (err) {
-          setStatus(status, requestErrorMessage(err, 'Network error.'), 'danger');
-        } finally {
-          submitButton.disabled = false;
-          submitButton.textContent = 'Add user';
-        }
-      });
-    })();
-  </script>
 </body>
 </html>

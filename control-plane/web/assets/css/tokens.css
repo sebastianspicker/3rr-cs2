@@ -152,7 +152,6 @@
   --edge-sunken: var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo);
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  --t-fast: 80ms;
   --t-settle: 160ms;
 }
 

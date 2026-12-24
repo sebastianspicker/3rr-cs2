@@ -1,5 +1,5 @@
 /** Bounded per-server command execution over lifecycle-owned RCON connections. */
-import type Rcon from 'rcon-srcds';
+import type { RconClient } from './rconClient';
 import { executeRconCommandWithTimeout } from './rconConnection';
 import { executionError } from './rconErrors';
 import { RconScheduler, type RconScheduledTaskContext } from './rconScheduler';
@@ -11,7 +11,7 @@ interface RconCommandExecutorOptions {
   commandTimeoutMs: number;
   maxQueuedPerServer: number;
   maxQueuedGlobal: number;
-  getConnection(serverId: string, options: RconExecutionOptions): Promise<Rcon>;
+  getConnection(serverId: string, options: RconExecutionOptions): Promise<RconClient>;
   invalidate(serverId: string): void;
 }
 
@@ -69,7 +69,6 @@ export class RconCommandExecutor {
       const connection = await this.options.getConnection(serverId, {
         deadlineAt: context.deadlineAt,
         signal: context.signal,
-        classification,
       });
       context.throwIfUnavailable();
       return await executeRconCommandWithTimeout(connection, command, {

@@ -1,4 +1,3 @@
-import { currentExecutionOptions } from '../../shared/executionContext';
 /** Bounded RCON autocomplete cache for authenticated operator input. */
 import {
   isRconCommandAllowed,
@@ -8,6 +7,8 @@ import {
 import logger from '../../infrastructure/logging';
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
+/** A server that is changing its map answers again soon, so do not keep a failure for long. */
+const FAILURE_TTL_MS = 15 * 1000;
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 15;
 
@@ -54,6 +55,35 @@ function collectAutocompleteResult(
 
 export function createAutocompleteLoader(rcon: RconManager) {
   const cache = new Map<string, AutocompleteCacheEntry>();
+  const loading = new Map<string, Promise<AutocompleteCacheEntry>>();
+
+  async function load(serverId: string): Promise<AutocompleteCacheEntry> {
+    // Shared by everyone who waits, so it does not end when the first caller leaves.
+    const options = {
+      classification: 'observation' as const,
+      deadlineAt: Date.now() + rcon.totalDeadlineMs,
+    };
+    const [commands, variables] = await Promise.allSettled([
+      rcon.executeCommand(serverId, 'cmdlist', options),
+      rcon.executeCommand(serverId, 'cvarlist', options),
+    ]);
+    const outputs: string[] = [];
+    const errors: string[] = [];
+    collectAutocompleteResult(commands, 'cmdlist', serverId, outputs, errors);
+    collectAutocompleteResult(variables, 'cvarlist', serverId, outputs, errors);
+    const failed = errors.length > 0;
+    const earlier = failed ? cache.get(serverId) : undefined;
+    const entry: AutocompleteCacheEntry = {
+      expiresAt: Date.now() + (failed ? FAILURE_TTL_MS : CACHE_TTL_MS),
+      suggestions: earlier?.suggestions.length
+        ? earlier.suggestions
+        : parseAutocompleteOutput(...outputs).filter(isRconCommandAllowed),
+      observedAt: earlier?.observedAt || (outputs.length ? new Date().toISOString() : ''),
+      error: failed ? errors.join('; ') : null,
+    };
+    cache.set(serverId, entry);
+    return entry;
+  }
 
   async function loadAutocomplete(
     serverId: string,
@@ -61,40 +91,12 @@ export function createAutocompleteLoader(rcon: RconManager) {
   ): Promise<AutocompleteLoadResult> {
     const cached = cache.get(serverId);
     if (!refresh && cached && cached.expiresAt > Date.now()) return { entry: cached, cached: true };
-    const results = await Promise.allSettled([
-      rcon.executeCommand(serverId, 'cmdlist', {
-        ...currentExecutionOptions(),
-        classification: 'observation',
-      }),
-      rcon.executeCommand(serverId, 'cvarlist', {
-        ...currentExecutionOptions(),
-        classification: 'observation',
-      }),
-    ]);
-    const outputs: string[] = [];
-    const errors: string[] = [];
-    collectAutocompleteResult(
-      results[0] as PromiseSettledResult<string>,
-      'cmdlist',
-      serverId,
-      outputs,
-      errors
-    );
-    collectAutocompleteResult(
-      results[1] as PromiseSettledResult<string>,
-      'cvarlist',
-      serverId,
-      outputs,
-      errors
-    );
-    const entry: AutocompleteCacheEntry = {
-      expiresAt: Date.now() + CACHE_TTL_MS,
-      suggestions: parseAutocompleteOutput(...outputs).filter(isRconCommandAllowed),
-      observedAt: outputs.length ? new Date().toISOString() : '',
-      error: errors.length ? errors.join('; ') : null,
-    };
-    cache.set(serverId, entry);
-    return { entry, cached: false };
+    let pending = loading.get(serverId);
+    if (!pending) {
+      pending = load(serverId).finally(() => loading.delete(serverId));
+      loading.set(serverId, pending);
+    }
+    return { entry: await pending, cached: false };
   }
   return { loadAutocomplete };
 }

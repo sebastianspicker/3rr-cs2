@@ -4,10 +4,14 @@
       "gameModes": {
         "competitive": {
           "exec": "warmup.cfg",
+          "engineType": 0,
+          "engineMode": 1,
           "mapGroups": ["mg_active"]
         },
         "wingman": {
           "exec": "wingman.cfg",
+          "engineType": 0,
+          "engineMode": 2,
           "mapGroups": ["mg_wingman"]
         }
       }
@@ -16,10 +20,14 @@
       "gameModes": {
         "deathmatch": {
           "exec": "deathmatch.cfg",
+          "engineType": 1,
+          "engineMode": 2,
           "mapGroups": ["mg_active"]
         },
         "gungame": {
           "exec": "gungame.cfg",
+          "engineType": 1,
+          "engineMode": 0,
           "mapGroups": ["mg_gungame"]
         }
       }
@@ -28,30 +36,44 @@
       "gameModes": {
         "bunnyhop": {
           "exec": "bhop.cfg",
+          "engineType": 5,
+          "engineMode": 0,
           "mapGroups": ["mg_bhop"]
         },
         "ctf": {
           "exec": "ctf.cfg",
+          "engineType": 5,
+          "engineMode": 0,
           "mapGroups": ["mg_ctf"]
         },
         "scoutzknivez": {
           "exec": "scoutzknivez.cfg",
+          "engineType": 5,
+          "engineMode": 0,
           "mapGroups": ["mg_scoutzknivez"]
         },
         "surf": {
           "exec": "surf.cfg",
+          "engineType": 5,
+          "engineMode": 0,
           "mapGroups": ["mg_surf"]
         },
         "deathrun": {
           "exec": "deathrun.cfg",
+          "engineType": 5,
+          "engineMode": 0,
           "mapGroups": ["mg_deathrun"]
         },
         "oitc": {
           "exec": "oitc.cfg",
-          "mapGroups": ["mg_oitc"]
+          "engineType": 5,
+          "engineMode": 0,
+          "mapGroups": ["mg_active"]
         },
         "1v1arenas": {
           "exec": "1v1arenas.cfg",
+          "engineType": 5,
+          "engineMode": 0,
           "mapGroups": ["mg_1v1"]
         }
       }
@@ -144,18 +166,6 @@
         "workshop/3311285877/deathrun_egypt",
         "workshop/3188021118/deathrun_civilization",
         "workshop/3083325292/deathrun_iceworld_cs2"
-      ]
-    },
-    "mg_oitc": {
-      "displayName": "OITC",
-      "maps": [
-        "de_ancient",
-        "de_anubis",
-        "de_cache",
-        "de_dust2",
-        "de_inferno",
-        "de_mirage",
-        "de_nuke"
       ]
     },
     "mg_1v1": {

@@ -185,14 +185,20 @@
   gap: var(--s-2);
 }
 
-.server-status-cell > .status-dot {
-  display: none;
-}
-
 .server-status-cell .badge {
   background: transparent;
   border: 0;
   padding: 0;
+}
+
+/* The selection color is too light for status colors and muted text. */
+.server-choice-row:has(input:checked) .badge {
+  background: var(--sunken);
+  padding: 0 var(--s-2);
+}
+
+.server-choice-row:has(input:checked) .server-choice-fallback {
+  color: var(--text);
 }
 
 .server-choice-time {
@@ -314,12 +320,19 @@
   text-transform: uppercase;
 }
 
+.data-table th {
+  padding: var(--s-2) var(--s-4);
+}
+
 .data-table th,
 .data-table td {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  vertical-align: middle;
+}
+
+.data-table td {
   height: var(--row-h);
   padding: var(--s-1) var(--s-4);
-  vertical-align: middle;
 }
 
 .data-table tr:last-child td {
@@ -328,6 +341,35 @@
 
 .data-table tbody tr:hover {
   background: color-mix(in srgb, var(--sunken) 80%, var(--raised));
+}
+
+/* Editor below the user list. */
+.user-editor {
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: var(--s-4);
+  margin-top: var(--s-5);
+  padding-top: var(--s-4);
+}
+
+.user-access {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.user-access legend {
+  padding: 0;
+}
+
+.check-row {
+  accent-color: var(--gold);
+  align-items: center;
+  display: flex;
+  gap: var(--s-2);
+  min-height: var(--target);
+  overflow-wrap: anywhere;
 }
 
 /* Key/value readouts. */
@@ -376,35 +418,54 @@
   width: min(240px, 30vw);
 }
 
+.player-table {
+  background: var(--sunken);
+  border: 1px solid;
+  border-color: var(--edge-sunken);
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(170px, 1fr) auto;
+}
+
+/* Every row shares the columns of the table, so cells line up with their heads. */
+.player-rows,
+.player-list-head,
+.player-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
 .player-list-head,
 .player-row {
   align-items: center;
-  display: grid;
-  gap: var(--s-4);
-  grid-template-columns: minmax(120px, 1fr) minmax(160px, 1fr) minmax(180px, auto);
+  column-gap: var(--s-4);
+  padding: var(--s-1) var(--s-4);
 }
 
 .player-list-head {
   background: var(--window);
-  border: 1px solid var(--line);
-  border-bottom: 0;
-  padding: var(--s-2) var(--s-4);
-}
-
-.player-list {
-  background: var(--sunken);
-  border: 1px solid;
-  border-color: var(--edge-sunken);
+  border-bottom: 1px solid var(--line);
+  padding-block: var(--s-2);
 }
 
 .player-row {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   min-height: var(--row-h);
-  padding: var(--s-1) var(--s-4);
 }
 
 .player-row:last-child {
   border-bottom: 0;
+}
+
+.player-row > .empty-state {
+  grid-column: 1 / -1;
+}
+
+.player-id {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  font-weight: 500;
 }
 
 .player-name {

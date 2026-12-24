@@ -4,7 +4,7 @@ import type { RconManager } from '../integrations/rcon';
 import type { RedisClient } from '../infrastructure/redis';
 import { createDatabaseHealthCheck } from '../infrastructure/sqlite';
 import { createAuthRepository } from '../features/auth/repository';
-import { credentialFingerprint } from '../shared/credentialFingerprint';
+import { isCurrentSession } from './authentication';
 
 export function registerHealthRoute(
   app: Express,
@@ -15,10 +15,10 @@ export function registerHealthRoute(
   const isDatabaseHealthy = createDatabaseHealthCheck(db);
   const authRepository = createAuthRepository(db);
   // This route is public, so the session's cached admin flag is re-checked here.
-  const isCurrentAdmin = (sessionUser: Request['session']['user']): boolean => {
-    if (!sessionUser) return false;
-    const user = authRepository.findSessionUser(sessionUser.id);
-    return user?.is_admin === 1 && sessionUser.credential === credentialFingerprint(user.password);
+  const isCurrentAdmin = (session: Request['session'] | undefined): boolean => {
+    if (!session?.user) return false;
+    const user = authRepository.findSessionUser(session.user.id);
+    return user?.is_admin === 1 && isCurrentSession(session, user);
   };
   app.get('/api/health', (req, res) => {
     const rconInit = rcon.getInitSummary();
@@ -35,8 +35,7 @@ export function registerHealthRoute(
       rcon: { ...rconInit, ready: rconReady },
     };
     const statusCode = health.ok ? 200 : 503;
-    const verboseHealth =
-      process.env.HEALTHCHECK_VERBOSE === 'true' || isCurrentAdmin(req.session?.user);
+    const verboseHealth = process.env.HEALTHCHECK_VERBOSE === 'true' || isCurrentAdmin(req.session);
     if (!verboseHealth) return res.status(statusCode).json({ ok: health.ok, ready: health.ready });
     return res.status(statusCode).json(health);
   });

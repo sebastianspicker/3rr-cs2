@@ -50,17 +50,18 @@ The [deployment guide](../deploy/README.md) lists the exact field names.
 - Before you change anything, confirm that you can reach both the database backup and its
   matching key. Credentials stored as `enc:v1` cannot be decrypted with a missing or
   different key.
+- Backups made while the panel had no key contain readable RCON passwords. Databases that
+  were encrypted by a version before this one can still contain them in unused parts of the
+  file. Treat both as secret, or change those passwords.
 
 **Create a fresh backup folder.** Set `BACKUP_ROOT` to a private filesystem away from the
-running host. These commands create a timestamped folder and stop if that path already
-exists:
+running host. These commands create a timestamped folder and fail if it already exists:
 
 ```bash
-: "${BACKUP_ROOT:?Set BACKUP_ROOT to a private backup filesystem}"
 RECOVERY_ID="$(date -u +%Y%m%dT%H%M%SZ)"
-BACKUP_DIR="${BACKUP_ROOT%/}/3rr/${RECOVERY_ID}"
-sudo test ! -e "$BACKUP_DIR" || exit 1
-sudo install -d -m 0700 "$BACKUP_DIR"
+BACKUP_DIR="${BACKUP_ROOT:?Set BACKUP_ROOT to a private backup filesystem}/3rr/${RECOVERY_ID}"
+sudo install -d -m 0700 "$BACKUP_ROOT/3rr"
+sudo mkdir -m 0700 "$BACKUP_DIR"
 ```
 
 Do not reuse or overwrite an earlier backup.
@@ -101,29 +102,29 @@ Never copy the main SQLite file while a process can still write its journal or W
    one set:
 
 ```bash
-: "${DB_PATH_ON_HOST:?Set DB_PATH_ON_HOST to the resolved SQLite file}"
-sudo test -f "$DB_PATH_ON_HOST" || exit 1
-sudo install -d -m 0700 "$BACKUP_DIR/control-plane"
-for source in \
-  "$DB_PATH_ON_HOST" \
-  "$DB_PATH_ON_HOST-wal" \
-  "$DB_PATH_ON_HOST-shm" \
-  "$DB_PATH_ON_HOST-journal"; do
-  if sudo test -f "$source"; then
-    sudo install -m 0600 "$source" "$BACKUP_DIR/control-plane/$(basename "$source")"
-  fi
-done
-sudo sh -c 'cd "$1" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS' \
-  sh "$BACKUP_DIR/control-plane"
-sudo chmod 0600 "$BACKUP_DIR/control-plane/SHA256SUMS"
-sudo sh -c 'cd "$1" && sha256sum -c SHA256SUMS' sh "$BACKUP_DIR/control-plane"
+sudo sh -eu -c '
+  umask 077
+  name=$(basename "$1")
+  mkdir "$2/control-plane"
+  cd "$(dirname "$1")"
+  test -f "$name"
+  set -- "$2/control-plane" "$name"
+  for suffix in -wal -shm -journal; do
+    if test -f "$name$suffix"; then set -- "$@" "$name$suffix"; fi
+  done
+  target=$1
+  shift
+  sha256sum "$@" > "$target/SHA256SUMS"
+  for file in "$@"; do install -m 0600 "$file" "$target/$file"; done
+  cd "$target"
+  sha256sum -c SHA256SUMS
+' sh "${DB_PATH_ON_HOST:?Set DB_PATH_ON_HOST to the resolved SQLite file}" \
+  "${BACKUP_DIR:?Create the backup folder first}"
 ```
 
-The commands above:
-
-- copy the database and each companion file with owner-only permissions;
-- write a `SHA256SUMS` checksum file;
-- immediately check the copies against it.
+The commands write the checksums from the **original** files, copy the files with owner-only
+permissions, and check the copies against those checksums. They stop at the first error; only
+a list that ends with `OK` for every file is a backup.
 
 **Rules for the set:**
 
@@ -132,6 +133,36 @@ The commands above:
   the clean stop.
 - Keep companion files with the main file while checking and restoring.
 - **Never mix in a companion file from another backup.**
+
+### Without stopping the panel
+
+For a daily backup of the database alone, use the panel's own tool. It copies a consistent
+state while the panel runs, checks the copy, and refuses to overwrite a file. Plain file
+copies of a running database stay forbidden.
+
+```bash
+docker compose --env-file deploy/compose/panel.env \
+  -f deploy/compose/control-plane.compose.yaml \
+  exec panel node dist/src/tools/backupDatabase.js \
+  "/home/container/data/backup-$(date -u +%Y%m%dT%H%M%SZ).db"
+```
+
+The result is one file without companions, next to the live database. Put it into a fresh
+backup folder under the name of the live database, with a checksum, so that the restore
+commands below find it. Then delete the copy inside the volume.
+
+```bash
+sudo sh -eu -c '
+  umask 077
+  name=$(basename "$2")
+  mkdir "$3/control-plane"
+  install -m 0600 "$1" "$3/control-plane/$name"
+  cd "$3/control-plane"
+  sha256sum "$name" > SHA256SUMS
+' sh "${ONLINE_COPY:?Set ONLINE_COPY to the new file as seen on the host}" \
+  "${DB_PATH_ON_HOST:?Set DB_PATH_ON_HOST to the resolved SQLite file}" \
+  "${BACKUP_DIR:?Create the backup folder first}"
+```
 
 ## Back up CS2
 
@@ -181,25 +212,32 @@ Then:
 Restore into an empty private folder and leave the original untouched:
 
 ```bash
-: "${RESTORE_ROOT:?Set RESTORE_ROOT to a private restore filesystem}"
-RESTORE_DB_DIR="${RESTORE_ROOT%/}/control-plane-data-${RECOVERY_ID}"
-sudo test ! -e "$RESTORE_DB_DIR" || exit 1
-sudo install -d -m 0700 "$RESTORE_DB_DIR"
-DB_BASENAME=$(basename "$DB_PATH_ON_HOST")
+RESTORE_DB_DIR="${RESTORE_ROOT:?Set RESTORE_ROOT to a private restore filesystem}/control-plane-data-${RECOVERY_ID:?Set RECOVERY_ID to the name of the backup folder}"
 sudo sh -eu -c '
+  umask 077
+  name=$(basename "$3")
   cd "$1"
-  test -f "$3"
-  sha256sum -c SHA256SUMS
-  for source in "$3" "$3-wal" "$3-shm" "$3-journal"; do
-    if test -f "$source"; then install -m 0600 "$source" "$2/$source"; fi
+  manifest="$(pwd)/SHA256SUMS"
+  test -f "$name"
+  sha256sum -c "$manifest"
+  mkdir "$2"
+  for file in "$name" "$name-wal" "$name-shm" "$name-journal"; do
+    if test -f "$file"; then install -m 0600 "$file" "$2/$file"; fi
   done
-  install -m 0600 SHA256SUMS "$2/SHA256SUMS"
   cd "$2"
-  sha256sum -c SHA256SUMS
-' sh "$BACKUP_DIR/control-plane" "$RESTORE_DB_DIR" "$DB_BASENAME"
+  sha256sum -c "$manifest"
+' sh "${BACKUP_DIR:?Set BACKUP_DIR to the backup folder}/control-plane" \
+  "${RESTORE_DB_DIR:?}" \
+  "${DB_PATH_ON_HOST:?Set DB_PATH_ON_HOST to the original database path}"
 ```
 
-The checksums are checked both before and after copying.
+The checksums are checked both before and after copying. If `sqlite3` is installed, also check
+the content; the answer must be a single `ok`:
+
+```bash
+sudo sqlite3 "$RESTORE_DB_DIR/$(basename "$DB_PATH_ON_HOST")" \
+  'PRAGMA integrity_check; PRAGMA foreign_key_check;'
+```
 
 **Prepare the restored panel:**
 
@@ -221,19 +259,22 @@ Start Redis and the panel, then check the restored database and credentials:
 docker compose --env-file deploy/compose/panel.env \
   -f deploy/compose/control-plane.compose.yaml \
   -f "${RECOVERY_OVERRIDE:?Set RECOVERY_OVERRIDE to the private override file}" \
-  up -d redis panel
+  up -d --wait redis panel
 curl --fail --silent --show-error http://127.0.0.1:3000/api/health
 ```
 
 **Checks:**
 
-- Sign in and make one signed-in, **read-only** server status request.
-- **Wrong-key test** (rehearsal): provide a known wrong key and confirm that the panel
-  *cannot* decrypt a stored RCON credential. Restore the correct key before you continue.
+- Sign in through your TLS reverse proxy, because plain `http://127.0.0.1:3000` refuses the
+  sign-in in production, and make one signed-in, **read-only** server status request.
+- Check the panel's log: `RCON_SECRET_KEY does not match` means that the key belongs to
+  another backup.
+- **Wrong-key test** (rehearsal, on a throwaway copy): provide a known wrong key and confirm
+  that the panel logs this error and _cannot_ connect to a stored server.
 - Confirm that restored folders use mode `0700`, and that the database, companion,
   bootstrap, and private CFG files use mode `0600`.
-- Compare the source and backup checksums again to make sure the rehearsal changed neither
-  copy.
+- Check the original files and the backup against `SHA256SUMS` once more to make sure the
+  rehearsal changed neither.
 
 ## Restore CS2 in a separate location
 
@@ -246,7 +287,8 @@ before copying, and check it again at the destination. Then confirm:
    data.
 4. Every plugin ID in `requiredPluginIds`, and in the `requiresPlugins` of each CFG you
    enable, in `server-bootstrap/capabilities.json` maps to an installed, recorded plugin
-   package and version.
+   package and version. For each CFG with `requiresServerSupport`, the plugin or map that
+   provides the mode is installed too.
 5. The selected `CS2_IMAGE` equals the recorded, immutable candidate digest.
 
 **Rollback rehearsal.** Keep the original volume and the previous image digest intact, then:
@@ -282,7 +324,7 @@ sign in again.
 
 After the separate restore passes its checks:
 
-1. Start Redis, then the panel, then the CS2 runtime.
+1. Start the CS2 runtime and check RCON locally. Then start Redis, then the panel.
 2. Check:
    - `/api/health`;
    - sign-in;
@@ -300,13 +342,14 @@ expected.
 
 ## What the repository's own tests cover
 
-The repository includes checks for the backup and restore **folder layout**:
+A script runs the database and checksum commands from this guide, exactly as written here, on
+a temporary database, and opens the restored copy:
 
 ```bash
 bash scripts/recovery-layout-rehearsal.test.sh
 ```
 
-**These commands do not test:**
+**It does not test:**
 
 - a production backup;
 - a secret manager;

@@ -25,9 +25,14 @@ Other behavior in the demo:
 - Console supports `status`, command history, and local command feedback.
   **Commands** or **Ctrl/Cmd+K** focuses the console.
 - Players supports search and simulated removal; Refresh restores the fixture.
-- Match and advanced buttons show local action notices.
+- Match and advanced buttons show local action notices, and settings mark the
+  last value sent.
 - Account contains Appearance and demo notices for configuration pages.
 - Theme choice persists; reloading resets other changes.
+
+The demo leaves out parts of the control plane: questions before disruptive
+actions, the **More** menu in the server list, Mute and Unmute, **Use** in the
+command history, and choosing the first server by itself.
 
 Below the interactive demo, a screenshot tour shows five real captures of the
 control plane, clearly labeled as screenshots with simulated data. `build.mjs`
@@ -63,7 +68,8 @@ node design-preview/verify.mjs
 The verifier runs `build.mjs --check` without writing files. It fails when
 tracked HTML, styles, or mark differ from the current production
 sources, when the demo references missing, external, or root-absolute assets
-or uses runtime network APIs, or when the screenshot tour's captions or file
+or uses runtime network APIs, when `preview.js` looks up an element that the
+templates no longer contain, or when the screenshot tour's captions or file
 names do not match `docs/screenshots/manifest.json`. No npm installation is
 required.
 `preview.js` owns local interactions; `preview.css` contains only demo

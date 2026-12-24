@@ -28,7 +28,7 @@ The feature, infrastructure, and integration layers cannot import `app`, and
 `shared` cannot import any other application layer. Other code reaches RCON
 only through `src/integrations/rcon/index.ts`, and SQL lives only in feature
 `repository.ts` modules and `src/infrastructure/sqlite`. The full rules are in
-[docs/architecture.md](../docs/architecture.md#control-plane-structure).
+[docs/architecture.md](../docs/architecture.md#inside-the-panel-code-layers).
 
 ## Quick start
 
@@ -45,7 +45,7 @@ sequential, and single-character-class session secrets are rejected.
 
 To create the first administrator in an empty database, set
 `ALLOW_DEFAULT_CREDENTIALS=true`, `DEFAULT_USERNAME`, and a
-`DEFAULT_PASSWORD` of at least 12 characters. After signing in, remove the
+`DEFAULT_PASSWORD` of at least 12 characters and at most 72 bytes. After signing in, remove the
 username and password from the environment, set
 `ALLOW_DEFAULT_CREDENTIALS=false`, and restart the application. Production
 rejects known placeholder passwords.
@@ -60,6 +60,9 @@ present in the process environment; it does not load `.env`. `npm run dev`
 builds the web assets and watches the application for changes.
 
 ## Configuration
+
+These are the settings most installations need; the
+[environment reference](../docs/reference/env.md) lists all of them.
 
 | Variable                  | Required        | Default                       | Purpose                                                   |
 | ------------------------- | --------------- | ----------------------------- | --------------------------------------------------------- |
@@ -78,8 +81,7 @@ builds the web assets and watches the application for changes.
 
 `PANEL_BIND_ADDRESS` configures
 [`../deploy/compose/control-plane.compose.yaml`](../deploy/compose/control-plane.compose.yaml),
-not the Node process. See [the environment reference](../docs/reference/env.md)
-for every shared setting.
+not the Node process.
 
 ## Development and checks
 
@@ -94,29 +96,24 @@ and creates a clean build. `npm run validate -- --require-docker`
 also checks the deployment configuration. It does not connect to a live CS2
 server over RCON.
 
-Compose syntax validation in `npm run validate -- --require-docker` uses a
-process-local test password and starts no Compose services. Deployment still
-requires your own `REDIS_PASSWORD`; the validator does not supply a runtime
-default or weaken the Compose checks.
+Compose syntax validation in `npm run validate -- --require-docker` uses
+placeholder secrets and starts no Compose services. A deployment still requires
+your own.
 
 Use `npm ci` for local and CI installations so both use the versions in the
 checked-in lockfile. Docker creates its own clean production build.
 
 ## Deployment and safety
 
-Start the supplied control-plane and Redis deployment with the local `.env`
-file created above. Set `REDIS_PASSWORD` there to an independent, URL-safe random
-secret before running Compose:
-
-```bash
-docker compose --env-file ./.env \
-  -f ../deploy/compose/control-plane.compose.yaml up --build
-```
+[Deployment examples](../deploy/README.md#start-the-panel) shows how to start the panel
+with Redis through Compose. It uses an env file of its own, `deploy/compose/panel.env`.
 
 The example publishes the application at `127.0.0.1:3000` by default and does
-not terminate TLS. Put it behind a TLS reverse proxy, set `TRUST_PROXY` only
-for known proxy hops, and allow RCON traffic only from the control-plane
-network.
+not terminate TLS. In production the session cookie is `Secure`, so signing in
+over plain HTTP fails with `403 Invalid CSRF token`. Put the panel behind a TLS
+reverse proxy that sends `X-Forwarded-Proto` and `X-Forwarded-For`, set
+`TRUST_PROXY=1` or the exact number of proxies, and allow RCON traffic only from
+the control-plane network.
 
 SQLite migrations move forward through `PRAGMA user_version`; schema version 3
 is current. Back up the database before upgrading. Changes to the application

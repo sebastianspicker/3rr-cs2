@@ -5,14 +5,12 @@ import { getMapsForMode, mapsConfig } from '../../game-catalog/mapsConfig';
 import logger from '../../../infrastructure/logging';
 import { parseServerId } from '../../server-access/parseServerId';
 import type { RconManager } from '../../../integrations/rcon';
-import type { ServerAccess } from '../../server-access/access';
 import { createServersRepository, type ManageServerRow } from '../repository';
 
 export function createServerViewRoutes(
   db: Database.Database,
   rcon: RconManager,
-  isAuthenticated: RequestHandler,
-  { renderManageResponse }: ServerAccess
+  isAuthenticated: RequestHandler
 ): express.Router {
   const router = express.Router();
   const repository = createServersRepository(db);
@@ -66,10 +64,8 @@ export function createServerViewRoutes(
     if (!server) return null;
     const managedServerId = String(server.id);
     const connection = rcon.getConnectionInfo(managedServerId);
-    const online = Boolean(connection?.connected && connection.authenticated);
     return {
       server_id: managedServerId,
-      hostname: '–',
       host: connection?.host ?? server.serverIP,
       port: connection?.port ?? server.serverPort,
       ...requestedSetup(server),
@@ -78,10 +74,8 @@ export function createServerViewRoutes(
         server.requested_game_type && server.requested_game_mode && server.requested_map
           ? `${server.requested_game_type} / ${server.requested_game_mode} / ${server.requested_map}`
           : null,
-      connected: Boolean(connection?.connected),
-      authenticated: Boolean(connection?.authenticated),
       // Until the first observation, an offline socket means "not observed", not "down".
-      hostname_error: online ? null : 'not observed yet',
+      rconOnline: Boolean(connection?.connected && connection.authenticated),
     };
   }
 
@@ -96,7 +90,7 @@ export function createServerViewRoutes(
       const view = manageView(String(Number.parseInt(parsedServerId, 10)), req.session.user?.id);
       if (!view) return res.status(404).send('Server not found');
       res.locals = { ...res.locals, ...view };
-      renderManageResponse(res);
+      res.render('manage');
     } catch (err) {
       logger.error({ err }, '[server] manage error');
       return res.status(500).json({ error: 'Internal Server Error' });

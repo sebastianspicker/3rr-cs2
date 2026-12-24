@@ -19,7 +19,15 @@ export function createMatchRepository(db: Database.Database) {
     updateRequestedSetupStmt.run(mapName, gameType, gameMode, serverId);
   }
 
-  return { updateRequestedSetup };
+  const selectRequestedModeStmt = db
+    .prepare('SELECT last_game_mode FROM servers WHERE id = ?')
+    .pluck();
+
+  function findRequestedMode(serverId: string): string | null {
+    return (selectRequestedModeStmt.get(serverId) as string | null | undefined) ?? null;
+  }
+
+  return { findRequestedMode, updateRequestedSetup };
 }
 
 export type MatchRepository = ReturnType<typeof createMatchRepository>;

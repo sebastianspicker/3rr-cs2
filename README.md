@@ -57,7 +57,7 @@ flowchart LR
 ## Screenshot tour
 
 These screenshots show the current panel with fictional servers and simulated RCON replies.
-The [capture guide](docs/screenshots/README.md) explains how to reproduce them.
+The [capture notes](docs/screenshots/README.md) describe how they were made.
 
 ### 1. Choose a server
 
@@ -68,8 +68,8 @@ one, and its latest player count. Pick the target server before you prepare a se
 
 ### 2. Review the setup
 
-Choose a game type, mode and map, and optionally name the teams. A review screen shows
-exactly what will be sent. **Changing the map interrupts anyone who is playing.**
+Choose a game type, mode and map, and optionally name the teams. A summary beside the form
+shows what you are requesting. **Changing the map interrupts anyone who is playing.**
 
 ![Session setup for Scrim 01 with Mirage and the teams Tigers and Sharks](docs/screenshots/02-setup.png)
 
@@ -153,7 +153,8 @@ it. Then add an existing CS2 server with its address, port, and RCON password.
   it the panel uses development defaults and says so in its startup log. The container image
   sets it for you.
 - The Compose example makes the panel reachable only from the host itself (`127.0.0.1:3000`).
-  Put a reverse proxy that handles HTTPS (TLS) in front of it.
+  Put a reverse proxy that handles HTTPS (TLS) in front of it and set `TRUST_PROXY=1`.
+  Signing in over plain HTTP does not work in production.
 - Before you use CFG-based or plugin-based commands, read the
   [CS2 server requirements](control-plane/docs/SERVER-SETUP.md): the panel can only trigger
   what is installed on the server.
@@ -174,7 +175,7 @@ The full repository check is:
 ./scripts/verify.sh
 ```
 
-It needs Node 26 (or its Docker fallback), a working Docker daemon with Compose, `make`,
+It needs Bash 4 or newer (on macOS, install it with Homebrew), Node 26 (or its Docker fallback), a working Docker daemon with Compose, `make`,
 `shellcheck`, `shfmt`, `jq`, `ruby`, and `curl`. It checks the documentation, configuration,
 the panel and its container, updater behaviour, and bootstrap scripts. It also checks that
 tracked executable file permissions match `scripts/executable-files.txt`.
@@ -187,7 +188,7 @@ To run only some sections, use `./scripts/verify.sh --only <section>[,<section>.
 sections are `shared`, `control-plane`, `docker`, `host-updater`, and `bootstrap`. Use
 `--quick` to run everything except `docker`, and `--help` for details. Neither option replaces
 the full run with no arguments before a release. See [CONTRIBUTING.md](CONTRIBUTING.md) for
-the contribution workflow and screenshot updates.
+the contribution workflow.
 
 ## Documentation map
 

@@ -1,14 +1,13 @@
 /** Authentication, session rotation, and CSRF issuance for panel users. */
 import express from 'express';
-import crypto from 'node:crypto';
 import { z } from 'zod';
 import type Database from 'better-sqlite3';
 import logger from '../../infrastructure/logging';
 import type { Request, Response } from 'express';
-import { credentialFingerprint } from '../../shared/credentialFingerprint';
 import { createRouteRateLimit } from '../../shared/routeRateLimit';
-import { verifyPassword } from '../users/routes/passwords';
-import { createAuthRepository, type AuthUserRow } from './repository';
+import { verifyPassword } from './passwords';
+import { createAuthRepository } from './repository';
+import { startUserSession } from './session';
 
 // Unknown usernames are compared against this hash so both paths cost the same.
 // Keep its cost equal to hashPassword's (12) or login timing reveals valid usernames.
@@ -32,32 +31,6 @@ const parseCredentials = (body: unknown): { username: string; password: string }
   return parsed.success
     ? { username: parsed.data.username.trim(), password: parsed.data.password }
     : null;
-};
-
-const establishSession = (req: Request, res: Response, user: AuthUserRow): void => {
-  req.session.regenerate((regenErr) => {
-    if (regenErr) {
-      logger.error({ err: regenErr }, '[auth] session regenerate failed');
-      res.status(500).json({ error: 'Internal server error' });
-      return;
-    }
-    logger.info({ username: user.username, ip: req.ip }, '[auth] login');
-    req.session.user = {
-      id: user.id,
-      username: user.username,
-      is_admin: user.is_admin,
-      credential: credentialFingerprint(user.password),
-    };
-    req.session.csrfToken = crypto.randomBytes(32).toString('hex');
-    req.session.save((saveErr) => {
-      if (saveErr) {
-        logger.error({ err: saveErr }, '[auth] session save failed');
-        res.status(500).json({ error: 'Internal server error' });
-        return;
-      }
-      res.status(200).json({ message: 'Login successful' });
-    });
-  });
 };
 
 export function createAuthRouter(db: Database.Database): express.Router {
@@ -86,7 +59,9 @@ export function createAuthRouter(db: Database.Database): express.Router {
       return;
     }
 
-    establishSession(req, res, user);
+    await startUserSession(req, user);
+    logger.info({ username: user.username, ip: req.ip }, '[auth] login');
+    res.status(200).json({ message: 'Login successful' });
   };
 
   router.post('/auth/login', routeRateLimit, login);

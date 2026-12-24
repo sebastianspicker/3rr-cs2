@@ -16,6 +16,7 @@ import {
   WorkshopCollectionBodySchema,
   WorkshopMapBodySchema,
 } from './matchContracts';
+import type { MatchRepository } from './repository';
 import { sendGameRouteError } from './gameCommandExecution';
 import { createGameRouteFactories } from './gameRouteFactories';
 import { createRouteRateLimit } from '../../../shared/routeRateLimit';
@@ -28,9 +29,14 @@ const KnownMapGroupBodySchema = MapGroupBodySchema.refine(
 
 type GameRouteFactories = ReturnType<typeof createGameRouteFactories>;
 
+/** Match rules for the mode that was set up last; everything but Wingman is played 5v5. */
+const liveCfg = (repository: MatchRepository, serverId: string): string =>
+  repository.findRequestedMode(serverId) === 'wingman' ? 'live_wingman.cfg' : 'live.cfg';
+
 function registerMatchzyFlowRoutes(
   router: express.Router,
   isAuthenticated: RequestHandler,
+  repository: MatchRepository,
   factories: GameRouteFactories
 ): void {
   const { makeSequenceRoute, makeSimpleCmdRoute } = factories;
@@ -40,28 +46,28 @@ function registerMatchzyFlowRoutes(
     isAuthenticated,
     makeSequenceRoute(
       'matchzy-match',
-      [{ cfg: 'live.cfg' }, 'css_matchzy_loadmatch'],
+      (serverId) => [{ cfg: liveCfg(repository, serverId) }, 'css_start'],
       'MatchZy match command sequence sent.'
     )
   );
   router.post(
     '/api/matchzy-practice',
     isAuthenticated,
-    makeSimpleCmdRoute('matchzy-practice', 'css_matchzy_practice', 'MatchZy practice command sent.')
+    makeSimpleCmdRoute('matchzy-practice', 'css_prac', 'MatchZy practice command sent.')
   );
   router.post(
     '/api/matchzy-exitprac',
     isAuthenticated,
     makeSequenceRoute(
       'matchzy-exitprac',
-      ['css_matchzy_exitprac', { cfg: 'warmup.cfg' }],
+      ['css_exitprac', { cfg: 'warmup.cfg' }],
       'MatchZy exit practice command sequence sent.'
     )
   );
   router.post(
     '/api/matchzy-playout',
     isAuthenticated,
-    makeSimpleCmdRoute('matchzy-playout', 'css_matchzy_playout', 'MatchZy playout command sent.')
+    makeSimpleCmdRoute('matchzy-playout', 'css_playout', 'MatchZy playout toggle sent.')
   );
 }
 
@@ -79,7 +85,7 @@ function registerMatchzyOptionRoutes(
     makeBodyCmdRoute(
       'matchzy-readyrequired',
       MatchzyReadyRequiredBodySchema,
-      ({ value }) => `css_matchzy_readyrequired ${value}`,
+      ({ value }) => `css_readyrequired ${value}`,
       ({ value }) => `Ready-required command sent with value ${value}.`
     )
   );
@@ -89,7 +95,7 @@ function registerMatchzyOptionRoutes(
     isAuthenticated,
     makeSequenceRoute(
       'matchzy-abort',
-      ['css_matchzy_abort', { cfg: 'warmup.cfg' }],
+      ['css_endmatch', { cfg: 'warmup.cfg' }],
       'MatchZy abort command sequence sent.'
     )
   );
@@ -101,6 +107,7 @@ function registerMatchzyOptionRoutes(
     makeBodyCmdRoute(
       'matchzy-coach',
       MatchzyCoachBodySchema,
+      // Not a MatchZy command; see SERVER-SETUP.md.
       ({ side }) => `css_matchzy_coach ${side}`,
       ({ side }) => `Coach command sent for ${side.toUpperCase()}.`
     )
@@ -111,6 +118,7 @@ function registerMatchFileRoute(
   router: express.Router,
   isAuthenticated: RequestHandler,
   access: ServerAccess,
+  repository: MatchRepository,
   factories: GameRouteFactories
 ): void {
   const { requireAuthorizedServerId } = access;
@@ -132,8 +140,8 @@ function registerMatchFileRoute(
         '[game] action'
       );
       await runGameCmdSequence(server_id, [
-        'exec live.cfg',
-        `css_matchzy_loadmatch_fromfile ${filename}`,
+        `exec ${liveCfg(repository, server_id)}`,
+        `matchzy_loadmatch ${filename}`,
       ]);
       return res
         .status(200)
@@ -236,13 +244,14 @@ function registerWorkshopMapRoutes(
 export function createMatchAdvancedRoutes(
   rcon: RconManager,
   isAuthenticated: RequestHandler,
-  access: ServerAccess
+  access: ServerAccess,
+  repository: MatchRepository
 ): express.Router {
   const router = express.Router();
   const factories = createGameRouteFactories(rcon, access);
-  registerMatchzyFlowRoutes(router, isAuthenticated, factories);
+  registerMatchzyFlowRoutes(router, isAuthenticated, repository, factories);
   registerMatchzyOptionRoutes(router, isAuthenticated, factories);
-  registerMatchFileRoute(router, isAuthenticated, access, factories);
+  registerMatchFileRoute(router, isAuthenticated, access, repository, factories);
   registerPlayerRoutes(router, isAuthenticated, factories);
   registerWorkshopMapRoutes(router, isAuthenticated, factories);
   return router;

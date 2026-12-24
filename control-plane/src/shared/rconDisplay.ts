@@ -1,10 +1,12 @@
 /** Removes control and bidi characters so RCON output cannot mislead operators. */
-const UNSAFE_RCON_DISPLAY_CODE_POINTS = new Set([0x0b, 0x0c, 0x7f, 0x2060, 0xfeff]);
+const UNSAFE_RCON_DISPLAY_CODE_POINTS = new Set([0x0b, 0x0c, 0x061c, 0x2060, 0xfeff]);
 const UNSAFE_RCON_DISPLAY_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x00, 0x08],
   [0x0e, 0x1f],
+  [0x7f, 0x9f],
   [0x200b, 0x200f],
   [0x2028, 0x202f],
+  [0x2066, 0x2069],
   [0xfff9, 0xfffb],
 ];
 

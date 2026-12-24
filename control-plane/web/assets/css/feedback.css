@@ -37,14 +37,17 @@
   width: 56px;
 }
 
-/* Toasts: small VGUI message windows, stacked under the title bar. */
+/* Toasts: small VGUI message windows in the lower right corner of the window,
+   clear of the server name and the buttons above the tabs. */
 #cs-toast-container {
   display: grid;
   gap: var(--s-2);
+  bottom: var(--s-4);
+  max-height: calc(100dvh - 32px);
   max-width: min(380px, calc(100vw - 32px));
+  overflow-y: auto;
   position: fixed;
-  right: var(--s-4);
-  top: 72px;
+  right: max(var(--s-4), calc((100vw - var(--content-max)) / 2 + var(--s-4)));
   z-index: 500;
 }
 
@@ -75,8 +78,8 @@
   border-left-color: var(--bad);
 }
 
-.cs-toast--warning {
-  border-left-color: var(--warn);
+.cs-toast--info {
+  border-left-color: var(--gold);
 }
 
 .cs-toast--visible {
@@ -227,6 +230,7 @@
   font-weight: 500;
 }
 
+.command-palette-item:hover .command-palette-meta,
 .command-palette-item[aria-selected='true'] .command-palette-meta {
   color: var(--text);
 }

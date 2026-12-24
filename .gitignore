@@ -9,7 +9,6 @@ node_modules/
 /control-plane/data/
 /control-plane/tmp-3rr-*/
 /control-plane/tmp-cs2-*/
-/host-updater/.cache/
 /host-updater/tmp.*
 /server-bootstrap/output/
 /server-bootstrap/*.env
@@ -38,8 +37,7 @@ admin_groups.json
 .env
 .env.*
 *.env
-# Updater CI manifests contain tool versions and source-file lists.
-!/host-updater/scripts/ci-tools-versions.env
+# The updater's list of its source files.
 !/host-updater/scripts/shell-files.env
 !.env.example
 !**/.env.example

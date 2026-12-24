@@ -1,6 +1,7 @@
 /** Renders independent live-status regions from the shared display model. */
-import { el, formatObserved, setMessage, setText, type LiveStatusResponse } from './manageShared';
+import { el, setHidden, setMessage, setText, type LiveStatusResponse } from './manageShared';
 import type { LiveStatusView } from './manageLiveStatusFormat';
+import { formatTime } from './time';
 
 export function renderStatusMetrics(view: LiveStatusView): void {
   setText('live-hostname', view.hostname);
@@ -18,8 +19,7 @@ export function renderStatusFeedback(view: LiveStatusView): void {
 }
 
 export function renderTruthRail(data: LiveStatusResponse, view: LiveStatusView): void {
-  const observedAt = data.observed_at ? formatObserved(data.observed_at) : 'Unavailable';
-  setText('manage-observed-at', view.updated);
+  const observedAt = data.observed_at ? formatTime(data.observed_at) : 'Unavailable';
   setText('truth-observed-time', observedAt);
   setText(
     'truth-observed-detail',
@@ -33,18 +33,42 @@ export function renderTruthRail(data: LiveStatusResponse, view: LiveStatusView):
     `${data.humans ?? 'Unknown'} humans · ${data.bots ?? 'unknown'} bots`
   );
   setText('truth-rail-observed-at', data.observed_at ? observedAt : 'No observation yet');
-  if (view.pageTitle) setText('truth-rail-server', view.pageTitle);
+}
+
+function showBadge(badgeClass: string, label: string): void {
+  const badge = el<HTMLElement>('#manage-status-badge');
+  if (!badge) return;
+  badge.className = `badge ${badgeClass}`;
+  if (badge.textContent?.trim() === label) return;
+  badge.textContent = label;
+  // Announced on a change only, not on every poll.
+  setText('live-status-announcement', `Server status: ${label}`);
+}
+
+function showAlert(message: string | null, serverGone = false): void {
+  setText('manage-alert-text', message ?? '');
+  setHidden('manage-alert-link', !serverGone);
+  setHidden('manage-alert', !message);
 }
 
 export function renderStatusIndicators(data: LiveStatusResponse, view: LiveStatusView): void {
-  const initialAlert = el<HTMLElement>('#manage-initial-alert');
-  if (initialAlert && data.complete && !data.error) initialAlert.hidden = true;
-  const dot = el<HTMLElement>('#manage-status-dot');
-  if (dot) dot.className = `status-dot ${view.indicator.dotClass}`;
-  document.querySelectorAll<HTMLElement>('[data-live-status-badge]').forEach((badge) => {
-    badge.className = `badge ${view.indicator.badgeClass}`;
-    badge.textContent = view.indicator.label;
-  });
+  showBadge(view.indicator.badgeClass, view.indicator.label);
+  showAlert(
+    data.connected && data.authenticated
+      ? null
+      : 'RCON is not connected, so commands will fail. Use Reconnect to try again.'
+  );
+}
+
+/** The last request failed: values stay on the page, marked as old. */
+export function renderStatusStale(message: string, serverGone: boolean): void {
+  showBadge('badge-unknown', 'Status stale');
+  setText('session-observation-label', 'Last observed');
+  setText('truth-observed-detail', `Status stale · ${message}`);
+  setText('live-status-state', 'Status stale');
+  setText('live-status-updated', `RCON refresh failed at ${new Date().toLocaleTimeString()}`);
+  setMessage('live-status-error', message);
+  if (serverGone) showAlert('This server is no longer available to you.', true);
 }
 
 export function renderPageTitle(view: LiveStatusView): void {

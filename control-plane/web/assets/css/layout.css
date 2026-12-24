@@ -29,7 +29,6 @@
 }
 
 /* Captions: tracked condensed caps, used only for labels of labels. */
-.caption,
 .section-label,
 .rail-label,
 .fleet-stat-label,
@@ -97,11 +96,12 @@
 
 .route-aside:not(.panel) {
   border-left: 1px solid var(--line);
-  padding: var(--s-1) 0 var(--s-1) var(--s-5);
+  padding: var(--s-5) 0 var(--s-5) var(--s-5);
 }
 
 .route-aside:not(.panel) h2 {
   font-size: var(--fs-lead);
+  margin-bottom: var(--s-3);
 }
 
 /* Session steps: a compact wizard trail, not a second set of tabs. */
@@ -215,10 +215,6 @@ button.session-step:not(:disabled):hover {
   line-height: 1.2;
 }
 
-.session-warning > [aria-hidden] {
-  display: none;
-}
-
 .session-warning strong {
   color: var(--warn);
   display: block;
@@ -245,9 +241,15 @@ button.session-step:not(:disabled):hover {
   justify-items: start;
 }
 
-.session-actions > div:last-child {
+.session-actions > div:not(:first-child) {
   justify-items: end;
   text-align: right;
+}
+
+/* Without the first button this group moves to the left edge. */
+.session-actions > [hidden]:first-child + div {
+  justify-items: start;
+  text-align: left;
 }
 
 .session-actions p,
@@ -277,7 +279,7 @@ button.session-step:not(:disabled):hover {
 
 .session-observation-strip > div,
 .session-observation-strip .rail-cell {
-  align-items: baseline;
+  align-items: center;
   display: flex;
   gap: var(--s-3);
   min-width: 0;
@@ -316,6 +318,13 @@ button.session-step:not(:disabled):hover {
   font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+
+.selected-server-endpoint {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 #selected-server .session-observation-strip {

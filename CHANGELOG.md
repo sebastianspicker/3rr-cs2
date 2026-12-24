@@ -8,16 +8,75 @@ Archived. The repository is no longer maintained; see ARCHIVE.md.
 
 ### Changed
 
-- Map catalog follows the December 2026 CS2 pools: Active Duty (and the OITC
-  list) is Ancient, Anubis, Cache, Dust II, Inferno, Mirage and Nuke, and
+- The `verify` check of a pull request fails when the verification jobs were
+  skipped, and the workflows use action versions that run on Node 24.
+- `scripts/verify.sh` runs its sections side by side, keeps npm packages that
+  match the lockfile (`--fresh` reinstalls them; the full run always does),
+  and lists at the end what it left out.
+- The panel image builds without a compiler, and the panel can no longer
+  change its own code in it.
+- The CS2 start script passes `-usercon` and `-maxplayers`, loads the map
+  after the settings, and checks the server name, map and CFG name.
+- The panel's Compose example refuses to start without `SESSION_SECRET` and
+  `RCON_SECRET_KEY`, limits its logs, has no capabilities, waits 20 seconds
+  for a clean stop, and pins Redis by digest.
+- The CS2 Compose example is a project of its own, `3rr-cs2`, instead of
+  sharing one with the panel. Before the first start with the new file, stop
+  and remove the old container: `docker stop cs2-runtime`, then `docker rm
+cs2-runtime`. The data volume keeps its name. If you started it with `-p` or
+  `COMPOSE_PROJECT_NAME`, set `CS2_DATA_VOLUME` to the name of your volume.
+- Suggestions, sent commands and player lists need fewer requests, so match
+  controls stay available when several people work from one address.
+- Questions before an action name the server and its address, and the player
+  for a kick. Scramble, practice mode, playout and restoring a round ask first
+  as well.
+- Panels inside a tab have no frame of their own, messages appear in the lower
+  right corner instead of over the header (on phones at the top), and a server's
+  page says Connected, Disconnected, Partly observed or Status unavailable.
+- The **Match** tab shows every setting as one named row with its values,
+  separate from the action buttons. Only a value that was sent gets the dashed
+  outline; the overtime length is a choice that goes out with **Overtime On**.
+- The servers page shows the stored list at once and loads all numbers with
+  one request instead of one per server. A chosen server that is filtered out
+  or removed is no longer the target of **Prepare**, times from another day
+  show the date, and the player total says "at least" while a server is missing
+  from it.
+- `capabilities.json` marks modes that need a plugin or a special map
+  (`requiresServerSupport`). The map group `mg_oitc`, a copy of `mg_active`,
+  is gone. If you installed `server-provided/live.cfg`, copy it again: it no
+  longer contains a SourceMod command.
+- `GET /api/servers` also returns `map`, `humans`, `bots` and `max_players`
+  for each server and waits at most four seconds for one.
+- Team names and chat messages with characters that RCON cannot carry are
+  refused with the characters named; before, those characters were dropped
+  without notice.
+- Overtime presets are MR2, MR3 and MR5: `/api/set-overtime` takes the total
+  of 4, 6 or 10 rounds. The old values 3, 5 and 6 were read by CS2 as totals;
+  3 and 5 are now refused. Turning overtime off needs no round count.
+- A sign-in ends after 30 days even when the session stays in use. New
+  passwords end at 72 bytes, the part bcrypt reads; existing longer passwords
+  keep working.
+- `GET` requests may use 45 of the 60 API requests per minute, so status
+  updates cannot block match controls. Visits to the login page are limited to
+  60 per minute, and its session lasts one hour.
+- Settings are read strictly. A malformed `PORT`, `TRUST_PROXY`,
+  `SESSION_MAX_AGE_MS` (at most 30 days), `SESSION_COOKIE_SAMESITE` or
+  `SESSION_COOKIE_NAME` stops startup with an error that names it; an empty
+  value means the default. `TRUST_PROXY` accepts addresses and networks, and
+  `10.0.0.0/8` is no longer read as ten proxies.
+- Server status, the server list, **Reconnect** and **Add server** say why a
+  connection failed: no answer, unknown host name, blocked address, or
+  rejected password (`connection_error` in the API). Multicast, reserved and
+  private IPv6 addresses are refused before a connection is tried.
+- Map catalog follows the December 2026 CS2 pools: Active Duty is Ancient, Anubis, Cache, Dust II, Inferno, Mirage and Nuke, and
   Wingman adds Cobblestone. Server CFGs no longer set names that CS2 does not
   have (build 2000951), such as `mp_radar_showall`, `sv_grenade_trajectory`
   and `sv_occlude_players`.
-- The `minimatch` 10.x override now resolves to 11.0.7, and the login route
-  carries the same per-instance rate limit as the other routes, in addition to
-  the shared login limit.
-- Patched the body-parser, ip-address and qs dependency overrides, and refreshed
-  the compatible lint tooling and pinned Node 26 container patch version.
+- The login route carries the same per-instance rate limit as the other routes,
+  in addition to the shared login limit.
+- Removed all npm dependency overrides. They had started to hold packages on
+  versions with known advisories; the compatible updates of all dependencies
+  replace them. The Node 26 container patch version stays pinned.
 - General CI now runs automatically only for Dependabot-authored PRs; other
   builds and Pages publishing are manually dispatched. Security scanning remains
   automatic. Compose syntax checks use a process-local test password, while
@@ -30,8 +89,7 @@ Archived. The repository is no longer maintained; see ARCHIVE.md.
   `REDIS_PASSWORD` (add it to `panel.env`) and caps Redis at 128 MB. The CS2
   runtime example requires `RCON_PASSWORD`. Everyone signs in again once,
   because sessions now record a fingerprint of the stored password hash.
-- Changing a password signs out the user's other sessions. New passwords are
-  limited to the 1024 characters login accepts.
+- Changing a password signs out the user's other sessions.
 - Setup loads Workshop maps with `host_workshop_map <id>`, and Check result
   accepts a map reported by its bare name.
 - `/api/health` `ready` covers only the panel; one unreachable game server no
@@ -68,8 +126,7 @@ Archived. The repository is no longer maintained; see ARCHIVE.md.
   `server-bootstrap`, and `deploy` without changing the HTTP API,
   environment settings, SQLite v3 schema, `enc:v1` credential format, RCON
   behavior, updater commands and configuration, or installed updater paths.
-- The control plane now requires Node 26 (`>=26 <27`) and `better-sqlite3`
-  13. The container image is pinned to `node:26.12.0-bookworm-slim` by digest.
+- The control plane now requires Node 26 (`>=26 <27`) and `better-sqlite3` 13. The container image is pinned to `node:26.12.0-bookworm-slim` by digest.
 - RCON code is reached only through `src/integrations/rcon/index.ts`, and its
   SQLite access moved to `src/infrastructure/sqlite`. SQL in the control plane
   now lives only in feature `repository.ts` modules and that directory; the
@@ -82,6 +139,15 @@ Archived. The repository is no longer maintained; see ARCHIVE.md.
 
 ### Added
 
+- `dist/src/tools/backupDatabase.js` copies the database while the panel runs.
+  The recovery guide checks copies against the original files, and the
+  repository checks run its commands.
+- The **Users** page edits accounts in place: server access, a new password,
+  role and deletion. Deleting a user names the servers that go with them.
+- Administrators can grant and remove server access, set a new password and
+  change the role of other users through the API.
+  `dist/src/tools/resetPassword.js` sets a lost administrator password while
+  the panel is stopped.
 - Every log line written for a request carries `request_id` (also sent as
   `X-Request-Id`) and, once server access is authorised, `server_id`.
 - `scripts/release-artifacts.sh` writes a source archive, a CycloneDX SBOM and
@@ -93,6 +159,83 @@ Archived. The repository is no longer maintained; see ARCHIVE.md.
 
 ### Fixed
 
+- A link to the panel on another website no longer signs you out. The panel asks
+  for one click first, because the browser leaves out the session cookie for
+  such links.
+- The page says which buttons need a plugin (Coach, Mute, Unmute, Force roll)
+  and which may do nothing over RCON (grenades, noclip, rethrow, map group).
+- The documentation says that production sign-in needs HTTPS and
+  `TRUST_PROXY`.
+- The checks notice links to missing headings, a CFG file that the panel runs
+  but nobody ships, a second Node version, and pages missing from the panel
+  image.
+- `scripts/release-artifacts.sh` writes the same files for the same commit,
+  lists the lockfile's packages, and refuses a tag that does not match the
+  version.
+- Copied from the example, an RCON password with `$` or `#` reaches the server
+  unchanged.
+- The CS2 start script keeps an existing `admins.json`, `admin_groups.json` or
+  CFG file that differs, instead of replacing it, and stops when it cannot
+  read an administrator file. CS2 no longer inherits its strict umask.
+- The Compose example passes the first-administrator settings and the other
+  documented ones to the panel, so a new deployment has a login.
+- **Restart round** is now called **Restart game**, because it resets scores
+  and rounds.
+- Restore, Workshop, kick and mute buttons stay disabled while their command
+  runs, so a second click cannot send it twice.
+- `GET /api/players` answers `players: null` when the server did not reply;
+  the page keeps the last list instead of showing an empty server.
+- A failed status refresh marks the values as stale; before, the page kept
+  saying it was connected. A cancelled navigation no longer stops the updates,
+  and a deleted server is reported.
+- The server table no longer overflows between 761 and 855 pixels or with long
+  host names.
+- Console commands with an unknown outcome are kept in the sent-command
+  history, and a setup whose commands were sent is no longer reported as
+  failed when only saving the request failed (`setup_recorded: false`).
+- Setting the start money keeps Wingman's money limit of 8000, and
+  `/api/status` no longer reports `complete: true` for answers it could not
+  read.
+- Each mode CFG sets movement, friendly fire, ammo, round time and warmup
+  itself, so these are not left over from the mode before. The knife round
+  ends a running warmup. **Start match** on
+  Wingman runs `live_wingman.cfg`.
+- Setup sets the engine's `game_type` and `game_mode` for every mode. A
+  competitive setup after Deathmatch used to keep Deathmatch rules.
+- Match controls send the commands MatchZy registers: pause, unpause, start,
+  abort, practice, playout, round restore and match file loading used names it
+  does not know. The knife round comes from `knife.cfg` alone.
+- Errors that end the process are logged with their message. An unknown
+  `LOG_LEVEL` falls back to `info`.
+- Ids of deleted servers are not used again, so a page that is still open
+  cannot control the next server. One server written in two ways is stored
+  once. Removing a shared server from your list deletes your history and
+  favourites for it.
+- Confirmation dialogs ignore the second half of a double click, block the
+  command palette, and return keyboard focus. Error messages give the reason.
+- Signing in or out on a page with an expired session leads to a fresh sign-in
+  page instead of "Invalid CSRF token". Password forms never put values in the
+  address. When a proxy answers instead of the panel, the page says that the
+  outcome of a command is unknown.
+- The panel exits with an error when its port is in use instead of running
+  without a web server. While Redis is unavailable, requests answer 503 at
+  once instead of hanging, a silent Redis connection is noticed, and shutdown
+  no longer waits for it. `/api/health` reads the database file.
+- RCON connections: a server that was unreachable at startup or after a
+  failure is retried in the background, unreachable servers no longer delay
+  commands to other servers after a panel start, a wrong password causes one
+  login per five minutes instead of three per poll, **Reconnect** always uses
+  the current address and password, and host names with several addresses are
+  tried one after the other.
+- RCON replies: the player list no longer shows the closing total ("2 users")
+  as a player and uses the user id instead of the slot when the reply names
+  its columns, the current map is also read from the spawn group line of CS2's
+  `status`, and oversized or odd replies can't block the panel.
+- RCON uses a small client of its own instead of `rcon-srcds`. A connection
+  reset or a reply split into small pieces no longer ends the panel process,
+  long replies are complete and don't empty the answers of later commands,
+  names keep their non-ASCII characters, and a connection closed during a
+  command is reported at once.
 - Restore-round accepts only plain digits (`1e1` no longer restores round 10).
 - The startup wrapper resolves a relative `CS2_CFG_BUNDLE_DIR` (the example's
   `./assets/cfg` produced broken cfg links) and rejects `CS2_PORT` or
@@ -148,6 +291,23 @@ Archived. The repository is no longer maintained; see ARCHIVE.md.
 - Host updater: SteamCMD gets `+force_install_dir` before `+login`, a SteamCMD
   timeout also stops the child process, and an `activating` service is started
   again after an update.
+
+### Security
+
+- Encrypting stored RCON passwords also removes the old plaintext from the
+  database file. `RCON_SECRET_KEY` can be changed with
+  `RCON_SECRET_KEY_PREVIOUS`; a key that does not match is reported at startup
+  and changes nothing. A key must be real base64 or hexadecimal: if the panel
+  now refuses yours at startup, move it to `RCON_SECRET_KEY_PREVIOUS` and set a
+  new `RCON_SECRET_KEY`. Values of `SESSION_COOKIE_SECURE` other than `true` and
+  `false` stop startup too. Padded
+  placeholder passwords such as `changeme1234` are refused for the first
+  administrator.
+- Changing a password also replaces the current session cookie, and wrong
+  current passwords are limited to ten per 15 minutes and account.
+- The console block list also refuses `toggle`, `incrementvar` and `multvar`,
+  which could set blocked variables, plus `css_groups_reload`,
+  `css_overrides_reload`, `sv_logsdir` and every `host_writeconfig*` command.
 
 ## [1.1.0-alpha.1] - 2026-07-23
 

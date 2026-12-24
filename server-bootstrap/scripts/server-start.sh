@@ -41,35 +41,70 @@ require_integer_in_range() {
   fi
 }
 
-link_if_present() {
-  local source_path source_dir target_path
+require_cfg_text() {
+  # Like require_cfg_value, but a host name may contain any UTF-8 character.
+  local LC_ALL=C
+  if [[ "$1" == *[\"\\]* || "$1" =~ [[:cntrl:]] ]]; then
+    printf '%s must not contain ", \\ or control characters\n' "$2" >&2
+    exit 1
+  fi
+}
+
+require_game_path() {
+  # The engine reads an argument that starts with - or + as an option of its own.
+  if [[ ! "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]]; then
+    printf '%s must start with a letter, digit or _ and contain only those and . / -\n' "$2" >&2
+    exit 1
+  fi
+}
+
+# link_file SOURCE TARGET: links TARGET to SOURCE. A file that is already there and
+# differs, such as the administrators of a migrated server, is kept under another name.
+link_file() {
+  local source_path target_path backup_path
   source_path="$1"
   target_path="$2"
 
-  if [[ -z "$source_path" ]]; then
-    return 0
-  fi
   if [[ ! -f "$source_path" ]]; then
     printf 'Expected file not found: %s\n' "$source_path" >&2
     exit 1
   fi
-
-  # Resolve relative paths before changing directory so the mount target stays stable.
-  if [[ "$source_path" != /* ]]; then
-    source_dir="$(cd -- "$(dirname -- "$source_path")" && pwd -P)"
-    source_path="${source_dir}/$(basename -- "$source_path")"
+  if [[ ! -r "$source_path" ]]; then
+    printf 'File is not readable by user ID %s: %s\n' "$(id -u)" "$(ls -ln -- "$source_path")" >&2
+    exit 1
   fi
-
   mkdir -p "$(dirname -- "$target_path")"
   if [[ -d "$target_path" ]]; then
     printf 'Link destination must not be a directory: %s\n' "$target_path" >&2
     exit 1
   fi
+  if [[ -f "$target_path" && ! -L "$target_path" ]] && ! cmp -s -- "$source_path" "$target_path"; then
+    backup_path="${target_path}.pre-3rr.$(date -u +%Y%m%dT%H%M%SZ)"
+    if [[ -e "$backup_path" || -L "$backup_path" ]]; then
+      printf 'Not replacing %s: %s already exists\n' "$target_path" "$backup_path" >&2
+      exit 1
+    fi
+    mv -- "$target_path" "$backup_path"
+    printf 'Kept the existing %s as %s\n' "$target_path" "$backup_path" >&2
+  fi
   ln -sfn -- "$source_path" "$target_path"
 }
 
+link_if_present() {
+  local source_path
+  source_path="$1"
+  if [[ -z "$source_path" ]]; then
+    return 0
+  fi
+  # Resolve relative paths, because the link is read from another directory.
+  if [[ -f "$source_path" && "$source_path" != /* ]]; then
+    source_path="$(cd -- "$(dirname -- "$source_path")" && pwd -P)/$(basename -- "$source_path")"
+  fi
+  link_file "$source_path" "$2"
+}
+
 install_shipped_cfg_bundle() {
-  local bundle_dir cfg_path source_path target_path
+  local bundle_dir cfg_path
   local -a shipped_cfg_paths=(
     1v1arenas.cfg bhop.cfg ctf.cfg deathmatch.cfg deathrun.cfg gungame.cfg
     knife.cfg live_wingman.cfg oitc.cfg random_rounds_off.cfg
@@ -89,18 +124,7 @@ install_shipped_cfg_bundle() {
   bundle_dir="$(cd -- "${bundle_dir}" && pwd -P)"
 
   for cfg_path in "${shipped_cfg_paths[@]}"; do
-    source_path="${bundle_dir}/${cfg_path}"
-    target_path="${CS2_INSTALL_DIR}/game/csgo/cfg/${cfg_path}"
-    if [[ ! -f "${source_path}" ]]; then
-      printf 'Required shipped CFG not found: %s\n' "${source_path}" >&2
-      exit 1
-    fi
-    if [[ -d "${target_path}" ]]; then
-      printf 'Shipped CFG destination must not be a directory: %s\n' "${target_path}" >&2
-      exit 1
-    fi
-    mkdir -p "$(dirname -- "${target_path}")"
-    ln -sfn -- "${source_path}" "${target_path}"
+    link_file "${bundle_dir}/${cfg_path}" "${CS2_INSTALL_DIR}/game/csgo/cfg/${cfg_path}"
   done
 }
 
@@ -114,6 +138,9 @@ trap cleanup_secret_cfg_tmp EXIT
 
 require_integer_in_range "$CS2_PORT" CS2_PORT 1 65535
 require_integer_in_range "$CS2_MAXPLAYERS" CS2_MAXPLAYERS 1 64
+require_game_path "$CS2_MAP" CS2_MAP
+require_game_path "$CS2_CFG_FILE" CS2_CFG_FILE
+require_cfg_text "${CS2_HOSTNAME:-}" CS2_HOSTNAME
 require_cfg_value "$RCON_PASSWORD" RCON_PASSWORD
 if [[ -n "${CS2_GSLT:-}" ]]; then
   require_cfg_value "$CS2_GSLT" CS2_GSLT
@@ -128,6 +155,9 @@ fi
 link_if_present "${CSS_ADMINS_FILE:-}" "${CS2_INSTALL_DIR}/game/csgo/addons/counterstrikesharp/configs/admins.json"
 link_if_present "${CSS_GROUPS_FILE:-}" "${CS2_INSTALL_DIR}/game/csgo/addons/counterstrikesharp/configs/admin_groups.json"
 install_shipped_cfg_bundle "${CS2_CFG_BUNDLE_DIR:-}"
+if [[ ! -f "${CS2_INSTALL_DIR}/game/csgo/cfg/${CS2_CFG_FILE}" ]]; then
+  printf 'Warning: %s not found in %s\n' "$CS2_CFG_FILE" "${CS2_INSTALL_DIR}/game/csgo/cfg" >&2
+fi
 
 SECRET_CFG_DIR="${CS2_INSTALL_DIR}/game/csgo/cfg"
 SECRET_CFG_FILE="${SECRET_CFG_DIR}/3rr-secrets.cfg"
@@ -136,8 +166,7 @@ if [[ -d "$SECRET_CFG_FILE" ]]; then
   printf 'Secret config destination must not be a directory: %s\n' "$SECRET_CFG_FILE" >&2
   exit 1
 fi
-umask 077
-# Write and rename the secret config atomically with owner-only permissions.
+# Write and rename the secret config atomically; mktemp creates it owner-only.
 SECRET_CFG_TMP="$(mktemp "${SECRET_CFG_DIR}/.3rr-secrets.cfg.XXXXXX")"
 {
   printf 'rcon_password %s\n' "$(cfg_quote "$RCON_PASSWORD")"
@@ -149,13 +178,15 @@ chmod 0600 "$SECRET_CFG_TMP"
 mv -f -- "$SECRET_CFG_TMP" "$SECRET_CFG_FILE"
 SECRET_CFG_TMP=""
 
+# Options first, then settings, and the map last: loading it starts the server, which
+# should know the game mode, the login token and the RCON password by then.
 args=(
   -dedicated
-  +map "${CS2_MAP}"
+  -usercon
+  -port "${CS2_PORT}"
+  -maxplayers "${CS2_MAXPLAYERS}"
   +game_type 0
   +game_mode 1
-  -maxplayers_override "${CS2_MAXPLAYERS}"
-  -port "${CS2_PORT}"
   +exec "${CS2_CFG_FILE}"
   +exec "$(basename -- "$SECRET_CFG_FILE")"
 )
@@ -163,6 +194,7 @@ args=(
 if [[ -n "${CS2_HOSTNAME:-}" ]]; then
   args+=(+hostname "${CS2_HOSTNAME}")
 fi
+args+=(+map "${CS2_MAP}")
 
 # Do not leave credentials available to the long-lived game process.
 unset RCON_PASSWORD CS2_GSLT

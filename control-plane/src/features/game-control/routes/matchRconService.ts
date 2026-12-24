@@ -1,7 +1,11 @@
 import { currentExecutionOptions } from '../../../shared/executionContext';
 /** RCON command validation and partial-success handling for operator requests. */
 import type { RconHistoryRepository } from '../../../infrastructure/sqlite';
-import { isRconCommandAllowed, type RconManager } from '../../../integrations/rcon';
+import {
+  isRconCommandAllowed,
+  RconExecutionError,
+  type RconManager,
+} from '../../../integrations/rcon';
 import logger from '../../../infrastructure/logging';
 
 export function validatedRconCommand(value: unknown): string | null {
@@ -13,34 +17,39 @@ export function createRecordedCommandExecutor(
   rcon: RconManager,
   { recordRconCommand }: RconHistoryRepository
 ) {
+  function recordSentCommand(userId: number, serverId: string, command: string): boolean {
+    try {
+      recordRconCommand(userId, serverId, command);
+      return true;
+    } catch (err) {
+      logger.warn({ err, server_id: serverId }, '[rcon] command sent but not added to history');
+      return false;
+    }
+  }
+
   async function executeRecordedCommand(
     serverId: string,
     userId: number,
     command: string
   ): Promise<Record<string, unknown>> {
-    const output = await rcon.executeCommand(serverId, command, currentExecutionOptions());
+    let output: string;
     try {
-      recordRconCommand(userId, serverId, command);
-      return {
-        message: 'Command sent.',
-        output: output || undefined,
-        command_sent: true,
-        history_recorded: true,
-        partial: false,
-      };
+      output = await rcon.executeCommand(serverId, command, currentExecutionOptions());
     } catch (error) {
-      logger.warn(
-        { err: error, server_id: serverId },
-        '[rcon] command sent but history persistence failed'
-      );
-      return {
-        message: 'Command sent, but history was not recorded.',
-        output: output || undefined,
-        command_sent: true,
-        history_recorded: false,
-        partial: true,
-      };
+      // Sent without an answer, as with a map change: it still belongs in the history.
+      if (error instanceof RconExecutionError && error.outcome === 'unknown') {
+        recordSentCommand(userId, serverId, command);
+      }
+      throw error;
     }
+    const recorded = recordSentCommand(userId, serverId, command);
+    return {
+      message: recorded ? 'Command sent.' : 'Command sent, but history was not recorded.',
+      output: output || undefined,
+      command_sent: true,
+      history_recorded: recorded,
+      partial: !recorded,
+    };
   }
   return { executeRecordedCommand };
 }

@@ -2,16 +2,18 @@
 import {
   ApiError,
   fetchJson,
+  runAction,
   sendPostRequest,
   showToast,
   toastError,
   withLoading,
-  showConfirm,
 } from './common';
 import {
+  buttonOf,
+  confirmAction,
   el,
-  formatObserved,
   on,
+  setText,
   type AutocompleteResponse,
   type RconHistoryResponse,
   type RconHistoryRow,
@@ -19,14 +21,19 @@ import {
 import { renderSuggestions } from './manageRconSuggestions';
 import { createCommandRecall } from './manageRconRecall';
 import { createSuggestGate } from './manageRconSuggestGate';
-import { renderRconCommandResult, type RconCommandResponse } from './manageRconResult';
+import { renderRconCommandResult } from './manageRconResult';
+import { formatTime } from './time';
+
+const SUGGESTION_LIMIT = 12;
+/** The server keeps this many commands per operator and server. */
+const HISTORY_LIMIT = 50;
 
 function autocompleteQuery(input: HTMLInputElement | null): string {
   return input ? input.value.trim() : '';
 }
 
 function autocompleteParams(query: string, refresh: boolean): URLSearchParams {
-  const params = new URLSearchParams({ q: query, limit: '12' });
+  const params = new URLSearchParams({ q: query, limit: String(SUGGESTION_LIMIT) });
   if (refresh) params.set('refresh', '1');
   return params;
 }
@@ -38,14 +45,55 @@ export function initRconControls(serverId: string): void {
   let suggestTimer: ReturnType<typeof setTimeout> | undefined;
   const recall = createCommandRecall();
   const suggestGate = createSuggestGate();
-  // Bumped by each lookup and by a sent command, so a late reply cannot reopen the list.
+  // Bumped whenever the text is settled, so a late reply cannot reopen the list.
   let suggestSeq = 0;
+  /** The last complete reply: a longer query is a subset of it and needs no request. */
+  let completeReply: { query: string; suggestions: string[] } | undefined;
+  let history: RconHistoryRow[] | null = [];
+
+  function stopSuggesting(): void {
+    suggestSeq++;
+    if (suggestTimer) clearTimeout(suggestTimer);
+  }
+
+  function showSuggestions(suggestions: string[]): void {
+    renderSuggestions(suggestionsBox, suggestions);
+    const count = suggestions.length;
+    setText(
+      'rcon-command-status',
+      count ? `${count} suggestion${count === 1 ? '' : 's'}` : 'No suggestions'
+    );
+  }
+
+  /** Mirrors what the server stored, without another request per command. */
+  function noteSent(command: string): void {
+    recall.remember(command);
+    if (!history) {
+      void loadHistory();
+      return;
+    }
+    const known = history.find((item) => item.command === command);
+    const sent = {
+      id: known?.id ?? 0,
+      command,
+      use_count: (known?.use_count ?? 0) + 1,
+      last_used_at: new Date().toISOString(),
+    };
+    renderHistory([sent, ...history.filter((item) => item !== known)].slice(0, HISTORY_LIMIT));
+  }
 
   async function loadSuggestions(refresh = false): Promise<void> {
     const seq = ++suggestSeq;
     const q = autocompleteQuery(rconInput);
     if (!refresh && q.length < 2) {
       renderSuggestions(suggestionsBox, []);
+      return;
+    }
+    if (!refresh && completeReply && q.toLowerCase().includes(completeReply.query)) {
+      const query = q.toLowerCase();
+      showSuggestions(
+        completeReply.suggestions.filter((command) => command.toLowerCase().includes(query))
+      );
       return;
     }
     // Typing must not keep hitting an endpoint that is rate limiting us; Suggest still works.
@@ -56,7 +104,13 @@ export function initRconControls(serverId: string): void {
         `/api/rcon/autocomplete/${serverId}?${params.toString()}`
       );
       if (seq !== suggestSeq) return;
-      renderSuggestions(suggestionsBox, data.suggestions);
+      showSuggestions(data.suggestions);
+      completeReply =
+        data.error || data.suggestions.length >= SUGGESTION_LIMIT
+          ? undefined
+          : { query: q.toLowerCase(), suggestions: data.suggestions };
+      if (refresh && !data.suggestions.length && !data.error)
+        showToast('No matching commands.', 'info');
       if (data.error)
         reportSuggestFailure(undefined, `Autocomplete warning: ${data.error}`, 'info', refresh);
       else suggestGate.onSuccess();
@@ -80,6 +134,7 @@ export function initRconControls(serverId: string): void {
   }
 
   function renderHistory(commands: RconHistoryRow[] | null): void {
+    history = commands;
     if (!historyList) return;
     historyList.replaceChildren();
     if (commands === null) {
@@ -106,7 +161,7 @@ export function initRconControls(serverId: string): void {
       title.textContent = item.command;
       const meta = document.createElement('div');
       meta.className = 'compact-row-meta';
-      meta.textContent = `${item.use_count} use${item.use_count === 1 ? '' : 's'} · last ${formatObserved(item.last_used_at)}`;
+      meta.textContent = `${item.use_count} use${item.use_count === 1 ? '' : 's'} · last ${formatTime(item.last_used_at)}`;
       main.append(title, meta);
 
       const actions = document.createElement('div');
@@ -136,26 +191,18 @@ export function initRconControls(serverId: string): void {
     }
   }
 
-  // The input keeps the message until it succeeds, so a second Enter must not resend it.
-  let sayInFlight = false;
   function sendSayMessage(): void {
-    if (sayInFlight) return;
     const input = el<HTMLInputElement>('#say_input');
-    const msg = input?.value.trim() ?? '';
-    if (!msg) {
-      showToast('Message cannot be empty.', 'error');
+    const message = input?.value.trim() ?? '';
+    if (!message) {
+      showToast('Enter a message first.', 'info');
       return;
     }
-    sayInFlight = true;
-    sendPostRequest('/api/say-admin', { server_id: serverId, message: msg })
-      .then((d) => {
-        showToast(d.message, 'success');
-        if (input && input.value.trim() === msg) input.value = '';
-      })
-      .catch(toastError('Failed to send message.'))
-      .finally(() => {
-        sayInFlight = false;
-      });
+    // The button stays disabled until the reply, so a second Enter sends nothing.
+    const button = el<HTMLButtonElement>('#say_input_btn');
+    runAction(button, '/api/say-admin', { server_id: serverId, message }, () => {
+      if (input?.value.trim() === message) input.value = '';
+    });
   }
   on('#say_input_btn', 'click', sendSayMessage);
   el('#say_input')?.addEventListener('keydown', (e) => {
@@ -166,29 +213,27 @@ export function initRconControls(serverId: string): void {
   });
 
   // The input keeps the command until it succeeds, so a second Enter must not resend it.
-  let commandInFlight = false;
   function sendRconCommand(): void {
-    if (commandInFlight) return;
+    const btn = el<HTMLButtonElement>('#rconInputBtn');
+    if (btn?.disabled) return;
     const cmd = rconInput?.value.trim() ?? '';
     if (!cmd) {
-      showToast('Command cannot be empty.', 'error');
+      showToast('Enter a command first.', 'info');
       return;
     }
-    const btn = el<HTMLButtonElement>('#rconInputBtn');
-    commandInFlight = true;
     withLoading(btn, () =>
       sendPostRequest('/api/rcon', { server_id: serverId, command: cmd })
-        .then((d: RconCommandResponse) => {
-          recall.remember(cmd);
+        .then((d) => {
+          noteSent(cmd);
           if (rconInput && rconInput.value.trim() === cmd) rconInput.value = '';
           suggestSeq++;
           renderSuggestions(suggestionsBox, []);
           renderRconCommandResult(cmd, d);
-          void loadHistory();
         })
-        .catch(toastError('RCON command failed.'))
-        .finally(() => {
-          commandInFlight = false;
+        .catch((error: unknown) => {
+          // It may have reached the server, which then keeps it in the history as well.
+          if (error instanceof ApiError && error.outcome === 'unknown') noteSent(cmd);
+          toastError('RCON command failed.')(error);
         })
     );
   }
@@ -213,8 +258,8 @@ export function initRconControls(serverId: string): void {
       void loadSuggestions(false);
     }, 250);
   });
-  on('#rconSuggestRefreshBtn', 'click', () => {
-    void loadSuggestions(true);
+  on('#rconSuggestRefreshBtn', 'click', (event) => {
+    withLoading(buttonOf(event), () => loadSuggestions(true));
   });
 
   suggestionsBox?.addEventListener('click', (event) => {
@@ -222,6 +267,8 @@ export function initRconControls(serverId: string): void {
     const suggestion = button?.dataset.suggestion;
     if (!suggestion || !rconInput) return;
     rconInput.value = suggestion;
+    stopSuggesting();
+    recall.reset();
     rconInput.focus();
     renderSuggestions(suggestionsBox, []);
   });
@@ -233,26 +280,30 @@ export function initRconControls(serverId: string): void {
     const command = button?.dataset.historyCommand;
     if (!command || !rconInput) return;
     rconInput.value = command;
+    stopSuggesting();
+    recall.reset();
     rconInput.focus();
   });
 
-  on('#rconHistoryClearBtn', 'click', () => {
-    void showConfirm('Clear sent RCON command history for this server?').then((confirmed) => {
+  on('#rconHistoryClearBtn', 'click', (event) => {
+    const button = buttonOf(event);
+    void confirmAction('Clear your sent commands for', button).then((confirmed) => {
       if (!confirmed) return;
-      void fetchJson<{ message: string }>(`/api/rcon/history/${serverId}`, { method: 'DELETE' })
-        .then((d) => {
-          showToast(d.message, 'success');
-          void loadHistory();
-        })
-        .catch(toastError('Clear history failed.'));
+      withLoading(button, () =>
+        fetchJson<{ message: string }>(`/api/rcon/history/${serverId}`, { method: 'DELETE' })
+          .then((d) => {
+            showToast(d.message, 'success');
+            recall.clear();
+            renderHistory([]);
+          })
+          .catch(toastError('Clear history failed.'))
+      );
     });
   });
 
   on('#rconClearBtn', 'click', () => {
     const rconResultText = el<HTMLElement>('#rconResultText');
-    const rconResultBox = el<HTMLElement>('#rconResultBox');
     if (rconResultText) rconResultText.textContent = '';
-    if (rconResultBox) rconResultBox.style.removeProperty('display');
   });
 
   void loadHistory();

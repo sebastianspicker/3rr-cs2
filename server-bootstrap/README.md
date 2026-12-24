@@ -14,7 +14,10 @@ It includes:
   `assets/cfg/` or from the list in `scripts/server-start.sh`. Each
   `shippedCfg` entry may carry an optional `requiresPlugins` array of plugin
   IDs that CFG needs; an entry without it has no plugin requirement that could
-  be established from the CFG's content. The top-level `requiredPluginIds`
+  be established from the CFG's content. `requiresServerSupport` marks modes
+  whose rules a CFG alone cannot provide (`plugin`, or `plugin-or-map` where a
+  suitable map can do it too); this repository names no plugin for them.
+  Without one the server runs plain rules. The top-level `requiredPluginIds`
   lists only the plugins the panel itself needs (`schemaVersion` stays 1).
 - an atomic, mode-`0600` writer for CounterStrikeSharp administrator files
 - a startup wrapper that validates runtime values and removes the RCON and GSLT
@@ -35,10 +38,10 @@ directory for the CounterStrikeSharp administrator files:
 ```bash
 cp -n server-bootstrap/env/server.env.example deploy/compose/server.env
 chmod 0600 deploy/compose/server.env
-BOOTSTRAP_DIR=deploy/compose/bootstrap
-test ! -e "$BOOTSTRAP_DIR" || { echo "Bootstrap directory already exists" >&2; exit 1; }
-server-bootstrap/scripts/bootstrap-admins.sh "$BOOTSTRAP_DIR"
+server-bootstrap/scripts/bootstrap-admins.sh deploy/compose/bootstrap
 ```
+
+[Provision a CS2 server](../docs/workflows/provision-server.md) has the complete steps.
 
 The script writes files with mode `0600`. Usage is
 `bootstrap-admins.sh [--force] [OUT_DIR]`; `OUT_DIR` defaults to `./output`. It
@@ -53,11 +56,14 @@ ignores them. Keep the generated files outside version control.
 Start from `deploy/compose/server-runtime.compose.yaml`. It mounts
 `server-bootstrap/scripts/server-start.sh` and the shipped CFG bundle read-only.
 When `CS2_CFG_BUNDLE_DIR` is set, the wrapper links only the CFG paths listed in
-`capabilities.json`. Other paths in the bundle are ignored. The optional
+`capabilities.json`. Other paths in the bundle are ignored. A regular file that already
+exists at one of these paths, or as `admins.json` or `admin_groups.json`, and differs is
+kept as `<name>.pre-3rr.<UTC time>`. The wrapper prints both names. The optional
 `server-provided/live.cfg` is not installed automatically. If you use MatchZy,
 review it and install it separately as the server's local `live.cfg`.
 
 The wrapper requires `RCON_PASSWORD`. `CS2_GSLT` is optional. Both may contain
 only printable ASCII characters other than `"` and `\`, because CFG files have
-no escape sequences; the wrapper refuses to start otherwise. It accepts ports
+no escape sequences; the wrapper refuses to start otherwise. In an env file for
+Compose, keep them in single quotes. The wrapper accepts ports
 from 1 through 65535 and player limits from 1 through 64.

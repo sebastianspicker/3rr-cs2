@@ -4,7 +4,12 @@ import type Database from 'better-sqlite3';
 import type { RequestHandler } from 'express';
 import logger from '../../../infrastructure/logging';
 import {
+  connectFailureText,
   parseHostnameResponse,
+  parseStatusResponse,
+  RconDeadlineError,
+  RconTimeoutError,
+  type RconConnectFailure,
   type RconManager,
   type RconObservationOptions,
 } from '../../../integrations/rcon';
@@ -17,12 +22,20 @@ interface ServerListResult extends ServerRow {
   hostname: string;
   connected: boolean;
   authenticated: boolean;
+  connection_error: RconConnectFailure | null;
   status: ServerListStatus;
   observed_at: string | null;
   status_source: ServerListStatusSource;
   timed_out: boolean;
   error: string | null;
+  map: string | null;
+  humans: number | null;
+  bots: number | null;
+  max_players: number | null;
 }
+
+/** One silent server must not hold up the list for the whole request deadline. */
+const PER_SERVER_DEADLINE_MS = 4000;
 
 type HostnameProbeResult =
   | { kind: 'value'; value: string; observedAt: string }
@@ -42,14 +55,16 @@ export function createServerStatusRoutes(
       return {
         connected: false,
         authenticated: false,
+        connection_error: null,
         status: 'unknown' as const,
         status_source: 'not_observed' as const,
       };
     }
-    const { connected, authenticated } = connection;
+    const { connected, authenticated, failure } = connection;
     return {
       connected,
       authenticated,
+      connection_error: failure,
       status: connected && authenticated ? ('unknown' as const) : ('disconnected' as const),
       status_source: 'rcon_connection' as const,
     };
@@ -63,6 +78,10 @@ export function createServerStatusRoutes(
       observed_at: null,
       timed_out: false,
       error: null,
+      map: null,
+      humans: null,
+      bots: null,
+      max_players: null,
     };
   }
 
@@ -74,7 +93,7 @@ export function createServerStatusRoutes(
       const observation = await rcon.observeCommand(serverId, 'hostname', options);
       return { kind: 'value', ...observation };
     } catch (error) {
-      return error instanceof Error && error.name === 'RconDeadlineError'
+      return error instanceof RconDeadlineError || error instanceof RconTimeoutError
         ? { kind: 'timeout' }
         : { kind: 'error', error };
     }
@@ -86,13 +105,17 @@ export function createServerStatusRoutes(
     probe: HostnameProbeResult
   ): ServerListResult {
     result.status_source = 'rcon_hostname';
+    result.connection_error = connection?.failure ?? null;
     if (probe.kind === 'timeout') {
       return { ...result, status: 'unknown', timed_out: true, error: 'hostname probe timed out' };
     }
     if (probe.kind === 'error') {
       const message = probe.error instanceof Error ? probe.error.message : String(probe.error);
       logger.warn({ server_id: String(result.id), message }, '[server] RCON hostname error');
-      return { ...result, status: 'error', error: 'hostname unavailable' };
+      const error = connection?.failure
+        ? connectFailureText(connection.failure)
+        : 'hostname unavailable';
+      return { ...result, status: 'error', error };
     }
     const connected = connection?.connected ?? true;
     const authenticated = connection?.authenticated ?? true;
@@ -106,13 +129,33 @@ export function createServerStatusRoutes(
     };
   }
 
+  /** Player numbers for the list; null when the server did not say. */
+  async function probePlayers(serverId: string, options: RconObservationOptions) {
+    try {
+      const { value } = await rcon.observeCommand(serverId, 'status', options);
+      const { map, humans, bots, maxPlayers } = parseStatusResponse(value);
+      return { map, humans, bots, max_players: maxPlayers };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.warn({ server_id: serverId, message }, '[server] RCON status error');
+      return {};
+    }
+  }
+
   async function serverListResult(
     server: ServerRow,
     options: RconObservationOptions
   ): Promise<ServerListResult> {
     const serverId = String(server.id);
-    const result = initialServerListResult(server);
-    const probe = await probeHostname(serverId, options);
+    const deadlineAt = Math.min(
+      options.deadlineAt ?? Number.POSITIVE_INFINITY,
+      Date.now() + PER_SERVER_DEADLINE_MS
+    );
+    const [probe, players] = await Promise.all([
+      probeHostname(serverId, { ...options, deadlineAt }),
+      probePlayers(serverId, { ...options, deadlineAt }),
+    ]);
+    const result = { ...initialServerListResult(server), ...players };
     return applyHostnameProbe(result, rcon.getConnectionInfo(serverId), probe);
   }
 

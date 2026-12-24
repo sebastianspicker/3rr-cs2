@@ -1,19 +1,11 @@
 /** Presents RCON results without treating partial execution as unqualified success. */
-import { showToast } from './common';
+import { showToast, type ApiResponse } from './common';
 import { appendRconOutput } from './manageRconAppend';
 import { setText } from './manageShared';
 
-export interface RconCommandResponse {
-  message: string;
-  output?: string;
-  history_recorded?: boolean;
-  partial?: boolean;
-}
-
-export function renderRconCommandResult(command: string, data: RconCommandResponse): void {
-  if (data.output) {
-    appendRconOutput(command, data.output);
-  }
+export function renderRconCommandResult(command: string, data: ApiResponse): void {
+  // Commands without a reply appear too, or later output would lack its context.
+  appendRconOutput(command, data.output || '(no output)');
   const type = data.history_recorded === false && data.partial ? 'info' : 'success';
   setText(
     'rcon-command-status',

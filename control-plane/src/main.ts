@@ -2,10 +2,10 @@
 import path from 'node:path';
 import logger from './infrastructure/logging';
 import { rconOptionsFromEnvironment } from './app/rconOptions';
+import { positiveIntegerSetting } from './app/settings';
 import { createPanelApp } from './app/createApp';
 import {
   developmentModeWarning,
-  parsePanelPort,
   registerUnhandledRejectionHandler,
   startPanelApp,
 } from './app/lifecycle';
@@ -19,6 +19,7 @@ export async function composePanelRuntime(nodeEnv = process.env.NODE_ENV ?? 'dev
       ? path.resolve(__dirname, '../..')
       : path.resolve(__dirname, '..');
   const rconOptions = rconOptionsFromEnvironment();
+  const port = positiveIntegerSetting('PORT', 65535) ?? 3000;
   const db = createPanelDatabase({ nodeEnv });
   let redisClient: ReturnType<typeof createRedisClient> = null;
   let rcon: ReturnType<typeof createRconManager> | undefined;
@@ -26,10 +27,14 @@ export async function composePanelRuntime(nodeEnv = process.env.NODE_ENV ?? 'dev
     redisClient = createRedisClient();
     // Redis-backed rate-limit stores load Lua scripts during app construction.
     // Connect first so those initial commands cannot reject on a closed client.
-    if (redisClient) await redisClient.connect();
+    if (redisClient) {
+      logger.info('[redis] waiting for Redis before accepting requests');
+      await redisClient.connect();
+    }
     rcon = createRconManager(createSqliteRconServerStore(db), rconOptions);
     return {
       app: createPanelApp(nodeEnv, packageRoot, { db, rcon, redisClient }),
+      port,
       db,
       rcon,
       redisClient,
@@ -55,7 +60,7 @@ export function startPanelRuntime(): void {
   if (warning) logger.warn(warning);
   void composePanelRuntime(nodeEnv)
     .then((runtime) => {
-      startPanelApp(runtime.app, parsePanelPort(process.env.PORT ?? 3000, 3000), runtime);
+      startPanelApp(runtime.app, runtime.port, runtime);
     })
     .catch((error: unknown) => {
       logger.error({ err: error }, 'Fatal composition error');

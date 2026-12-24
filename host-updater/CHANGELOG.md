@@ -7,6 +7,16 @@ paths used by those releases.
 
 ### Changed
 
+- The build query is repeated like the other steps, and `LOG_LEVEL=quiet`
+  keeps the output of a failed SteamCMD call and the result of `--status`.
+- The updater needs `runuser`, `setsid` and `flock` from util-linux; the
+  fallbacks to `su` and `sudo` are gone.
+- The config file must be owned by root, not group- or world-writable, and not
+  a symlink. `LOGFILE`, `LOCKDIR`, `CS2_DIR` and `STEAMCMD` must be absolute,
+  `LOCKDIR` must not be below `/tmp` or directly in a directory that others may
+  write to (`/run/lock` on some systems), and numbers must not have leading zeros.
+- `TimeoutStartSec` of the example unit is 420 minutes and `TimeoutStopSec` 30
+  minutes. Install the new unit together with the scripts.
 - Renamed the updater script, configuration, systemd units, installation
   paths, lock path, and log path to use `3rr-update`. Disable the previous `cs2-auto-update.timer`
   before installing and enabling the renamed units.
@@ -15,6 +25,8 @@ paths used by those releases.
 
 ### Security
 
+- SteamCMD runs in a session of its own, so the `steam` account cannot write
+  to the terminal of a supervised run.
 - Moved the default log to a root-owned path. The updater checks the log file
   and each parent directory before use and no longer passes a writable log
   descriptor to SteamCMD.
@@ -23,6 +35,8 @@ paths used by those releases.
 
 ### Added
 
+- `deploy/logrotate/3rr-update` rotates the log. The unit has a commented
+  `OnFailure=` line.
 - Added `STEAMCMD_TIMEOUT_SECS` to limit each SteamCMD call through GNU
   `timeout`.
 - Added `SYSTEMCTL_TIMEOUT_SECS` to limit each service operation and status
@@ -30,13 +44,28 @@ paths used by those releases.
 
 ### Fixed
 
+- The build check removes SteamCMD's app-info cache first, because SteamCMD
+  could answer with an old build and an update was missed.
+- A failed second build query no longer turns a failed update into a success,
+  a server that is just restarting comes back, and an interrupted run leaves
+  no marker behind that would undo a later deliberate stop.
+- Two runs that find the same stale lock can no longer both take it. A full
+  disk or a misspelled service name is noticed before the server is stopped. A
+  newer build that appears during the download counts as success.
+- A server that crashes or restarts within 15 seconds of its start is reported
+  as failed. A service that is being stopped by someone else stays stopped.
+- Ctrl-C and `TERM` end SteamCMD at once instead of waiting for it, and the
+  reason and the restoration appear in the journal.
+- The server is started again after a closed output pipe, a second signal
+  during the restoration, a failed start, or a killed run. The next run
+  notices a server that an updater left stopped.
 - Treat a missing public-branch build ID as unknown even when Steam metadata
   contains a build ID for another branch, so the updater keeps the service
   running.
 - Restore and confirm the CS2 service after update failure, timeout, partial
   stop failure, or termination while stopping.
 - Reject malformed config lines and unterminated quoted values.
-- Recalculate and test the example systemd start and stop deadlines to allow
+- Recalculate the example systemd start and stop deadlines to allow
   for both SteamCMD calls, systemctl retries, and service restoration after
   failure.
 - `--dry-run` and up-to-date runs no longer start a stopped service. The updater
@@ -53,7 +82,7 @@ paths used by those releases.
   its home directory is missing.
 - Retry the SteamCMD update step up to `MAX_ATTEMPTS` times with `SLEEP_SECS`
   between attempts (a timeout is not retried), and correct the README claim and
-  deadline formula. The example unit now sets `TimeoutStartSec=240min`.
+  deadline formula.
 - Raised the default `REQUIRED_SPACE` from 5000000 KB to 30000000 KB (about
   30 GB).
 - `--status` no longer takes the lock. It exits 0 when up to date, 10 when an

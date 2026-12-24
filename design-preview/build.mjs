@@ -21,20 +21,17 @@ const escape = (value) =>
       ],
   );
 const fixtures = {
-  hostname: "EU Scrim #1",
   host: "192.0.2.10",
   port: 27015,
   server_id: 1,
-  connected: true,
-  authenticated: true,
-  hostname_error: false,
+  rconOnline: true,
   csrfToken: "static-demo",
   cspNonce: "static-demo",
   isAdmin: false,
   requestedGameType: "competitive",
   requestedGameMode: "competitive",
   requestedMap: "de_mirage",
-  storedRequest: "competitive / competitive / de_mirage",
+  storedRequest: null,
   gameTypes: Object.keys(catalog.gameTypes),
   mapGroups: Object.entries(catalog.mapGroups).map(([id, group]) => ({
     id,
@@ -44,8 +41,7 @@ const fixtures = {
 // EJS syntax used by the maintained templates: statements, escaped values and includes.
 // Inputs are exclusively checked-in files, not browser or user input.
 function render(name, locals = fixtures) {
-  if (name.endsWith("partials/footer") || name.endsWith("partials/theme-boot"))
-    return "";
+  if (name.endsWith("partials/theme-boot")) return "";
   const filename = path.resolve(web, "views", `${name}.ejs`);
   const source = fs.readFileSync(filename, "utf8");
   let code = 'let output = "";\n';
@@ -112,7 +108,7 @@ const tour = `<section id="screenshot-tour" class="screenshot-tour" aria-labelle
 const html = `<!DOCTYPE html>
 <!-- Built by build.mjs from control-plane/web/views. Edit the source templates or build script. -->
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><meta name="color-scheme" content="dark light"><title>3RR · Server control demo</title><link rel="icon" href="3rr-mark.svg" type="image/svg+xml"><link rel="stylesheet" href="panel.css"><link rel="stylesheet" href="preview.css"><script src="preview.js" defer></script></head>
-<body><script id="demo-catalog" type="application/json">${JSON.stringify(catalog).replaceAll("<", "\\u003c")}</script><a class="skip-link" href="#inventory-main">Skip to main content</a><div class="shell ops-shell">${navbar}<p class="demo-disclosure">Design demo · simulated data. All actions stay in this browser; no server connection.</p><div id="demo-inventory">${inventory}</div><div id="demo-manage" class="main main-manage" hidden>${manage}</div></div>${tour}<p id="demo-notice" class="demo-notice alert" role="status" hidden></p></body></html>\n`
+<body><script id="demo-catalog" type="application/json">${JSON.stringify(catalog).replaceAll("<", "\\u003c")}</script><a class="skip-link" href="#inventory-main">Skip to main content</a><div class="shell ops-shell">${navbar}<p class="demo-disclosure">Design demo · simulated data. All actions stay in this browser; no server connection.</p><div id="demo-inventory">${inventory}</div><div id="demo-manage" class="main main-manage" hidden>${manage}</div></div>${render("partials/footer")}${tour}<p id="demo-notice" class="demo-notice alert" role="status" hidden></p></body></html>\n`
   .replace(/href="\/servers"/g, 'href="#servers"')
   .replace(
     /href="\/(?:add-server|settings|admin\/users)"/g,
@@ -128,6 +124,7 @@ const modules = [
     .match(/const MODULES = \[([\s\S]*?)\];/)[1]
     .matchAll(/'([^']+\.css)'/g),
 ].map((match) => match[1]);
+if (!modules.length) throw new Error("No stylesheet list found in build-css.mjs");
 const css =
   "/* Built from production CSS by design-preview/build.mjs. */\n" +
   modules

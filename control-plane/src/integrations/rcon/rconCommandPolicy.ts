@@ -25,11 +25,12 @@ export const RCON_BLOCKED_COMMANDS = [
   'plugin',
   'meta',
   'exec',
-  'host_writeconfig',
   'writeid',
   'writeip',
   'log',
   'css_admins_reload',
+  'css_groups_reload',
+  'css_overrides_reload',
   'alias',
   'unalias',
   'logaddress_add',
@@ -49,11 +50,22 @@ export const RCON_BLOCKED_COMMANDS = [
   'sv_shutdown',
   'sv_logfile',
   'sv_log_onefile',
+  'sv_logsdir',
+  // These write any variable, including the blocked ones above.
+  'toggle',
+  'incrementvar',
+  'multvar',
 ];
 
 // Every verb in these families changes RCON access, log destinations, loaded
-// plugins, or runs another file.
-export const RCON_BLOCKED_PREFIXES = ['sv_rcon_', 'logaddress_', 'plugin_', 'exec'];
+// plugins, writes files, or runs another file.
+export const RCON_BLOCKED_PREFIXES = [
+  'sv_rcon_',
+  'logaddress_',
+  'plugin_',
+  'exec',
+  'host_writeconfig',
+];
 
 // `css_plugins <sub>` can load or unload plugins; only listing them is read-only.
 const READ_ONLY_PLUGIN_COMMAND_RE = /^css_plugins(\s+list)?$/i;
@@ -64,7 +76,7 @@ export const RCON_BLOCKED_SUMMARY = [
   'css_plugins (except list)',
 ].join(', ');
 
-// rcon-srcds encodes commands as ASCII, so reject Unicode before that conversion.
+// The console expects ASCII, so reject anything else instead of sending mangled text.
 const NON_ASCII_RE = /[^\x20-\x7e]/;
 const NON_ASCII_GLOBAL_RE = /[^\x20-\x7e]/g;
 const UNSAFE_NAME_CHARACTERS = new Set(['"', "'", '`', '\\', ';', '|', '{', '}', '%', '$']);
@@ -82,6 +94,14 @@ export function parseConVarValue(val: unknown): 0 | 1 | null {
   if (val === 0 || val === '0') return 0;
   if (val === 1 || val === '1') return 1;
   return null;
+}
+
+/** Names the characters that CS2's console cannot take, or returns null. */
+export function unsupportedTextProblem(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const found = new Set(value.trim().match(/\P{ASCII}/gu) ?? []);
+  if (found.size === 0) return null;
+  return `Only plain ASCII text can be sent. Replace: ${[...found].slice(0, 10).join(' ')}`;
 }
 
 export function sanitizeString(value: unknown, maxLen: number): string {

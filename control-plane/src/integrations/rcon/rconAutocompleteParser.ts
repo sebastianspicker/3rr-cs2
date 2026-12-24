@@ -1,7 +1,8 @@
 /** Extracts operator-safe command suggestions from noisy RCON console output. */
 function isAutocompleteDataLine(line: string): boolean {
   if (!line || /^[-=]+$/.test(line) || /^(cmdlist|cvarlist)$/i.test(line)) return false;
-  return !/\b(total|commands?|cvars?)\b/i.test(line) && !/^\]/.test(line);
+  // Summary lines only; descriptions may contain the same words.
+  return !/^(total\b|\d+\s+(total\s+)?(convars?|cvars?|commands?)\b|\])/i.test(line);
 }
 
 export function parseAutocompleteOutput(...outputs: string[]): string[] {

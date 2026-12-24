@@ -5,12 +5,16 @@ export interface ApiResponse {
   command_sent?: boolean;
   history_recorded?: boolean;
   partial?: boolean;
+  /** `none`: the server had no round backup to restore. */
+  backup_state?: 'listed' | 'none' | 'unknown';
+  raw_output?: string;
+  /** A saved password change whose session could not be renewed. */
+  signed_out?: boolean;
 }
 
 export interface ApiErrorDetails {
   error?: string;
   message?: string;
-  code?: string;
   outcome?: 'not_sent' | 'unknown';
   applied_commands?: string[];
   failed_command_index?: number;
@@ -19,37 +23,47 @@ export interface ApiErrorDetails {
   [key: string]: unknown;
 }
 
+const OUTCOME_GUIDANCE = {
+  not_sent: 'Command was not sent.',
+  unknown: 'Outcome unknown. Check server state before sending again.',
+};
+
+/** Joins what the panel reported into sentences: message, progress, reason, what to do next. */
+function describeFailure(message: string, details: ApiErrorDetails): string {
+  const parts = [message];
+  if (Array.isArray(details.applied_commands) && details.applied_commands.length) {
+    parts.push(`Sent before the failure: ${details.applied_commands.join(', ')}`);
+  }
+  if (typeof details.failed_command === 'string') {
+    parts.push(`Failed command: ${details.failed_command}`);
+  }
+  if (typeof details.failure_reason === 'string') parts.push(`Reason: ${details.failure_reason}`);
+  if (details.outcome) parts.push(OUTCOME_GUIDANCE[details.outcome]);
+  return parts.map((part) => (/[.!?…]$/.test(part) ? part : `${part}.`)).join(' ');
+}
+
 export class ApiError extends Error {
-  readonly code?: string;
   readonly outcome?: 'not_sent' | 'unknown';
   constructor(
     message: string,
     readonly status: number,
     readonly details: ApiErrorDetails = {}
   ) {
-    const guidance =
-      details.outcome === 'not_sent'
-        ? ' Command was not sent.'
-        : details.outcome === 'unknown'
-          ? ' Outcome unknown. Check server state before sending again.'
-          : '';
-    const sequence =
-      Array.isArray(details.applied_commands) && details.applied_commands.length
-        ? ` Applied: ${details.applied_commands.join(', ')}.`
-        : '';
-    const failed =
-      typeof details.failed_command === 'string'
-        ? ` Failed command: ${details.failed_command}.`
-        : '';
-    super(message + sequence + failed + guidance);
+    super(describeFailure(message, details));
     this.name = 'ApiError';
-    this.code = details.code;
     this.outcome = details.outcome;
   }
 }
 
+/** For requests that change panel data: `unconfirmed` replaces the advice about server state. */
+export function failureText(error: unknown, unconfirmed: string): string {
+  if (error instanceof ApiError && error.outcome !== 'unknown') return error.message;
+  return unconfirmed;
+}
+
 type JsonMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 const apiRequestTimeoutMs = 15_000;
+export const SESSION_EXPIRED_URL = '/?expired=1';
 
 interface JsonRequestOptions {
   method?: JsonMethod;
@@ -116,24 +130,35 @@ export async function fetchJson<T>(endpoint: string, options: JsonRequestOptions
   }
 
   const resp = await requestSameOrigin(endpoint, init);
-  if (!resp.ok) {
-    if (resp.status === 401) {
-      window.location.assign('/?expired=1');
-      throw new Error('Session expired - redirecting to login');
-    }
-    let errMsg = `Request failed (${resp.status})`;
-    let details: ApiErrorDetails = {};
-    try {
-      const errBody = (await resp.json()) as ApiErrorDetails;
-      details = errBody;
-      if (errBody.error) errMsg = errBody.error;
-      else if (errBody.message) errMsg = errBody.message;
-    } catch {
-      /* non-JSON body - keep default */
-    }
-    throw new ApiError(errMsg, resp.status, details);
+  // Without a readable reply nobody knows whether a command went through.
+  const unreadable: ApiErrorDetails = method === 'GET' ? {} : { outcome: 'unknown' };
+  let body: unknown;
+  try {
+    body = await resp.json();
+  } catch {
+    if (resp.ok) throw new ApiError('The panel sent an unreadable reply.', resp.status, unreadable);
+    throw new ApiError(
+      `Request failed (${resp.status})`,
+      resp.status,
+      resp.status >= 500 ? unreadable : {}
+    );
   }
-  return resp.json() as Promise<T>;
+  if (resp.ok) return body as T;
+
+  const details = (body && typeof body === 'object' ? body : {}) as ApiErrorDetails;
+  // Only the session check answers "Unauthorized"; a wrong password is a 401 as well.
+  if (resp.status === 401 && details.error === 'Unauthorized') {
+    window.location.assign(SESSION_EXPIRED_URL);
+    throw new ApiError('Session expired. Redirecting to sign in…', resp.status);
+  }
+  if (details.error === 'Invalid CSRF token') {
+    throw new ApiError('This page is out of date. Reload it and try again.', resp.status);
+  }
+  throw new ApiError(
+    details.error || details.message || `Request failed (${resp.status})`,
+    resp.status,
+    details
+  );
 }
 
 export async function sendPostRequest(
@@ -159,7 +184,13 @@ export function toastError(fallback: string) {
   };
 }
 
-export function withLoading(btn: HTMLButtonElement | null, action: () => Promise<void>): void {
+/** `fallbackId` names the control that takes the focus when the action removes the button. */
+export function withLoading(
+  btn: HTMLButtonElement | null,
+  action: () => Promise<void>,
+  fallbackId?: string
+): void {
+  const hadFocus = btn !== null && document.activeElement === btn;
   if (btn) {
     btn.disabled = true;
     btn.classList.add('btn-loading');
@@ -172,13 +203,62 @@ export function withLoading(btn: HTMLButtonElement | null, action: () => Promise
       if (btn) {
         btn.disabled = false;
         btn.classList.remove('btn-loading');
+        // Disabling the button dropped the focus; give it back unless it moved on.
+        if (hadFocus && document.activeElement === document.body) {
+          const gone = btn.isConnected === false || btn.offsetParent === null;
+          (gone && fallbackId ? document.getElementById(fallbackId) : btn)?.focus();
+        }
       }
     });
+}
+
+/** Moves the focus only if it got lost, never away from where somebody works now. */
+export function restoreFocus(target: HTMLElement | null, within?: HTMLElement | null): void {
+  const active = document.activeElement;
+  if (active === document.body || within?.contains(active)) target?.focus();
+}
+
+/** One operator action: busy button, request, then a toast with the reply or the failure. */
+export function runAction(
+  button: HTMLButtonElement | null,
+  endpoint: string,
+  data: Record<string, unknown>,
+  onSuccess?: (reply: ApiResponse) => void | Promise<void>
+): void {
+  if (button?.disabled) return;
+  withLoading(button, async () => {
+    try {
+      const reply = await sendPostRequest(endpoint, data);
+      const neutral = reply.partial || reply.backup_state === 'none';
+      showToast(reply.message, neutral ? 'info' : 'success');
+      await onSuccess?.(reply);
+    } catch (error) {
+      toastError('The request failed.')(error);
+    }
+  });
+}
+
+const MAX_TOASTS = 4;
+
+/** Shows a message inside the page, for results that belong to one form or list. */
+export function setStatus(
+  element: HTMLElement | null,
+  message: string,
+  tone: 'success' | 'danger' | 'secondary'
+): void {
+  if (!element) return;
+  element.textContent = message;
+  element.classList.remove('alert-success', 'alert-danger', 'alert-secondary');
+  element.classList.add(`alert-${tone}`);
+  element.hidden = false;
 }
 
 export function showToast(msg: string, type: 'success' | 'error' | 'info'): void {
   const container = document.getElementById('cs-toast-container');
   if (!container) return;
+  const visible = Array.from(container.children);
+  if (type === 'error' && visible.some((toast) => toast.firstChild?.textContent === msg)) return;
+  visible.slice(0, Math.max(0, visible.length - MAX_TOASTS + 1)).forEach((toast) => toast.remove());
   const t = document.createElement('div');
   t.className = `cs-toast cs-toast--${type}`;
   t.setAttribute('role', type === 'error' ? 'alert' : 'status');
@@ -284,10 +364,12 @@ function waitForConfirmResult(
       }
     };
 
-    elements.cancelBtn.addEventListener('click', () => cleanup(false));
-    elements.confirmBtn.addEventListener('click', () => cleanup(true));
     elements.overlay.addEventListener('click', (event) => {
-      if (event.target === elements.overlay) cleanup(false);
+      // The second half of a double click belongs to the control that opened the dialog.
+      if (event.detail > 1) return;
+      if (event.target === elements.confirmBtn) cleanup(true);
+      else if (event.target === elements.cancelBtn || event.target === elements.overlay)
+        cleanup(false);
     });
     document.addEventListener('keydown', session.keyHandler);
   });

@@ -1,6 +1,6 @@
 /** Constructs the Express application while preserving middleware and route order. */
 import path from 'node:path';
-import { executionLifetime } from './executionLifetime';
+import { executionLifetime, requestIdentity } from './executionLifetime';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import logger from '../infrastructure/logging';
@@ -42,16 +42,10 @@ function configureBaseMiddleware(
   dependencies: PanelDependencies
 ): void {
   app.disable('x-powered-by');
-  const bodyLimit = '512kb';
-  app.use(express.json({ limit: bodyLimit }));
-  app.use(express.urlencoded({ extended: false, limit: bodyLimit, parameterLimit: 100 }));
   app.set('query parser', 'simple');
+  app.use(requestIdentity);
   configureSecurity(app, nodeEnv, packageRoot, dependencies.redisClient);
   configureRateLimits(app, nodeEnv, dependencies.redisClient);
-  app.use((_req, res, next) => {
-    res.setHeader('Cache-Control', 'no-store');
-    next();
-  });
   app.set('view engine', 'ejs');
   app.set('views', path.join(packageRoot, 'web', 'views'));
 }
@@ -86,11 +80,17 @@ function registerFeatureRouters(app: express.Express, dependencies: PanelDepende
   );
   app.use(
     '/',
-    createUsersRouter(dependencies.db, dependencies.rcon, isAuthenticated, requireAdmin)
+    createUsersRouter(
+      dependencies.db,
+      dependencies.rcon,
+      isAuthenticated,
+      requireAdmin,
+      dependencies.redisClient
+    )
   );
 }
 
-function registerErrorHandlers(app: express.Express): void {
+function registerErrorHandlers(app: express.Express, redisClient: RedisClient): void {
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });
@@ -104,7 +104,13 @@ function registerErrorHandlers(app: express.Express): void {
       return;
     }
     logger.error({ err: error }, '[app] unhandled route error');
-    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    if (res.headersSent) return;
+    // Sessions and rate limits live in Redis, so nothing works without it until it is back.
+    if (redisClient && !redisClient.isReady) {
+      res.status(503).json({ error: 'Session storage is unavailable; try again shortly.' });
+      return;
+    }
+    res.status(500).json({ error: 'Internal server error' });
   });
 }
 
@@ -121,6 +127,6 @@ export function createPanelApp(
     if (req.session.user) return void res.redirect('/servers');
     res.render('login', { sessionExpired: req.query.expired === '1' });
   });
-  registerErrorHandlers(app);
+  registerErrorHandlers(app, dependencies.redisClient);
   return app;
 }

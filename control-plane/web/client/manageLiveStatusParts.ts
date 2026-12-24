@@ -1,5 +1,6 @@
 /** Renders individual status fields without assuming a complete RCON response. */
-import { formatObserved, type LiveStatusResponse } from './manageShared';
+import { type LiveStatusResponse } from './manageShared';
+import { formatTime } from './time';
 
 export function displayLiveText(value: string | null): string {
   // An empty reply (e.g. hostname '') is shown like a missing one.
@@ -25,7 +26,6 @@ export function displayLivePlayers(data: LiveStatusResponse): string {
 }
 
 export interface LiveStatusIndicator {
-  dotClass: 'online' | 'offline' | 'unknown';
   badgeClass: 'badge-connected' | 'badge-disconnected' | 'badge-unknown';
   label: string;
 }
@@ -33,19 +33,19 @@ export interface LiveStatusIndicator {
 /** Keeps every observed-status indicator on the manage page semantically aligned. */
 export function liveStatusIndicator(data: LiveStatusResponse): LiveStatusIndicator {
   if (data.partial) {
-    return { dotClass: 'unknown', badgeClass: 'badge-unknown', label: 'RCON partial' };
+    return { badgeClass: 'badge-unknown', label: 'Partly observed' };
   }
   if (data.error) {
-    return { dotClass: 'unknown', badgeClass: 'badge-unknown', label: 'RCON error' };
+    return { badgeClass: 'badge-unknown', label: 'Status unavailable' };
   }
   if ([data.connected, data.authenticated, data.complete].every(Boolean)) {
-    return { dotClass: 'online', badgeClass: 'badge-connected', label: 'RCON authenticated' };
+    return { badgeClass: 'badge-connected', label: 'Connected' };
   }
-  return { dotClass: 'offline', badgeClass: 'badge-disconnected', label: 'RCON disconnected' };
+  return { badgeClass: 'badge-disconnected', label: 'Disconnected' };
 }
 
 export function displayLiveObserved(data: LiveStatusResponse): string {
-  if (data.observed_at) return `RCON observed at ${formatObserved(data.observed_at)}`;
+  if (data.observed_at) return `RCON observed at ${formatTime(data.observed_at)}`;
   return `RCON observation unavailable at ${new Date().toLocaleTimeString()}`;
 }
 

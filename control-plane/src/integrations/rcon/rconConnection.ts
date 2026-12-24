@@ -1,30 +1,27 @@
 /** Stateless RCON connection construction, authentication, and command timeouts. */
-import Rcon from 'rcon-srcds';
 import {
   decryptRconSecret,
   RconSecretDecryptError,
 } from '../../infrastructure/credentials/rconCredential';
 import logger from '../../infrastructure/logging';
-import { resolveAllowedRconAddress } from './rconProviders';
-import { RCON_SOCKET_TIMEOUT_MS } from './rconConstants';
-import { RconCancelledError, RconDeadlineError, RconExecutionError } from './rconErrors';
+import { resolveServerHost } from './networkValidation';
+import { RconAuthRejectedError, RconClient } from './rconClient';
+import { RconCancelledError, RconDeadlineError, RconTimeoutError } from './rconErrors';
 import type { RconScheduledTaskContext } from './rconScheduler';
-import type { ServerInfo } from './rconTypes';
+import { errorMessage, type RconConnectFailure, type ServerInfo } from './rconTypes';
 
 export interface AuthenticatedRconConnection {
-  conn: Rcon;
+  conn: RconClient;
   resolvedHost: string;
 }
 
 interface CreateConnectionOptions {
   serverId: string;
-  server: ServerInfo;
+  server: Omit<ServerInfo, 'id'>;
   encryptedPassword: string;
   authTimeoutMs: number;
   shouldAbort: () => boolean;
-  trackPendingSocket: (conn: Rcon) => void;
-  deadlineAt?: number;
-  signal?: AbortSignal;
+  trackPendingSocket: (conn: RconClient) => void;
 }
 
 function decryptStoredPassword(serverId: string, encryptedPassword: string): string {
@@ -41,23 +38,7 @@ function decryptStoredPassword(serverId: string, encryptedPassword: string): str
   }
 }
 
-function handleAuthenticationFailure(serverId: string, conn: Rcon | undefined, err: unknown): null {
-  const message = err instanceof Error ? err.message : String(err);
-  logger.error({ server_id: serverId, message }, '[rcon] Authentication failed');
-  conn?.connection.destroy();
-  if (err instanceof RconExecutionError) throw err;
-  return null;
-}
-
-function resolveHost(
-  serverId: string,
-  server: ServerInfo,
-  deadlineAt?: number,
-  signal?: AbortSignal
-): Promise<string | null> {
-  return waitBeforeSend(resolveAllowedRconAddress(serverId, server), deadlineAt, signal);
-}
-
+/** Opens one authenticated connection, trying each checked address within one login timeout. */
 export async function createAuthenticatedRconConnection({
   serverId,
   server,
@@ -65,82 +46,60 @@ export async function createAuthenticatedRconConnection({
   authTimeoutMs,
   shouldAbort,
   trackPendingSocket,
-  deadlineAt,
-  signal,
-}: CreateConnectionOptions): Promise<AuthenticatedRconConnection | null> {
-  const resolvedHost = await resolveHost(serverId, server, deadlineAt, signal);
-  if (!resolvedHost || shouldAbort()) return null;
-
-  const decryptedPassword = decryptStoredPassword(serverId, encryptedPassword);
-
-  let conn: Rcon | undefined;
-  try {
-    conn = new Rcon({
-      host: resolvedHost,
-      port: server.serverPort,
-      timeout: RCON_SOCKET_TIMEOUT_MS,
-    });
-    const authentication = conn.authenticate(decryptedPassword);
-    trackPendingSocket(conn);
-    logger.info(
-      { server_id: serverId, host: resolvedHost, port: server.serverPort },
-      '[rcon] connecting'
+}: CreateConnectionOptions): Promise<
+  AuthenticatedRconConnection | { failure: RconConnectFailure | 'aborted' }
+> {
+  const resolved = await resolveServerHost(server.serverIP);
+  if ('rejection' in resolved) {
+    logger.warn(
+      { server_id: serverId, serverIP: server.serverIP, reason: resolved.rejection },
+      '[rcon] connect refused: no usable server address'
     );
-    await authenticateWithTimeout(
-      conn,
-      serverId,
-      authentication,
-      authTimeoutMs,
-      deadlineAt,
-      signal
-    );
-    if (shouldAbort()) {
-      conn.connection.destroy();
-      return null;
-    }
-    logger.info({ server_id: serverId }, '[rcon] authenticated');
-    return { conn, resolvedHost };
-  } catch (err) {
-    return handleAuthenticationFailure(serverId, conn, err);
+    return { failure: resolved.rejection === 'unresolved' ? 'unresolved' : 'blocked' };
   }
+
+  const password = decryptStoredPassword(serverId, encryptedPassword);
+  const endsAt = Date.now() + authTimeoutMs;
+  for (const [index, host] of resolved.addresses.entries()) {
+    if (shouldAbort()) return { failure: 'aborted' };
+    const conn = new RconClient({ host, port: server.serverPort });
+    const share = (endsAt - Date.now()) / (resolved.addresses.length - index);
+    logger.info({ server_id: serverId, host, port: server.serverPort }, '[rcon] connecting');
+    try {
+      const login = conn.authenticate(password);
+      trackPendingSocket(conn);
+      await withTimeout(login, Math.max(1, share), 'RCON authentication timed out');
+      logger.info({ server_id: serverId }, '[rcon] authenticated');
+      return { conn, resolvedHost: host };
+    } catch (err) {
+      conn.connection.destroy();
+      logger.error(
+        { server_id: serverId, host, message: errorMessage(err) },
+        '[rcon] login failed'
+      );
+      // The server answered; another address of the same server would refuse as well.
+      if (err instanceof RconAuthRejectedError) return { failure: 'auth_rejected' };
+    }
+  }
+  return { failure: shouldAbort() ? 'aborted' : 'unreachable' };
 }
 
-async function authenticateWithTimeout(
-  conn: Rcon,
-  serverId: string,
-  authentication: Promise<unknown>,
-  authTimeoutMs: number,
-  deadlineAt?: number,
-  signal?: AbortSignal
-): Promise<void> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await waitBeforeSend(
-      Promise.race([
-        authentication,
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(() => {
-            logger.error({ server_id: serverId }, '[rcon] Authentication timed out');
-            try {
-              conn.connection.destroy();
-            } catch {
-              // Best-effort timeout cleanup.
-            }
-            reject(new Error('RCON authentication timed out'));
-          }, authTimeoutMs);
-        }),
-      ]),
-      deadlineAt,
-      signal,
-      () => conn.connection.destroy()
-    );
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
   } finally {
-    if (timeout !== undefined) clearTimeout(timeout);
+    clearTimeout(timer);
   }
 }
 
 export async function executeRconCommandWithTimeout(
-  conn: Rcon,
+  conn: RconClient,
   command: string,
   options: {
     timeoutMs: number;
@@ -160,14 +119,12 @@ export async function executeRconCommandWithTimeout(
     const execution = conn.execute(command);
     const deadlineWins = remaining <= options.timeoutMs;
     const effectiveTimeoutMs = Math.min(options.timeoutMs, remaining);
-    const response = await Promise.race([
+    return await Promise.race([
       execution,
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
           destroyCurrentConnection(conn, options.isManagedConnection);
-          reject(
-            deadlineWins ? new RconDeadlineError('unknown') : new Error('RCON command timed out')
-          );
+          reject(deadlineWins ? new RconDeadlineError('unknown') : new RconTimeoutError());
         }, effectiveTimeoutMs);
       }),
       ...(options.signal
@@ -182,7 +139,6 @@ export async function executeRconCommandWithTimeout(
           ]
         : []),
     ]);
-    return typeof response === 'string' ? response : '';
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
     if (options.signal && abortListener) {
@@ -192,7 +148,7 @@ export async function executeRconCommandWithTimeout(
 }
 
 export async function executeRconHeartbeatWithTimeout(
-  conn: Rcon,
+  conn: RconClient,
   timeoutMs: number,
   context: RconScheduledTaskContext
 ): Promise<void> {
@@ -222,8 +178,7 @@ export async function executeRconHeartbeatWithTimeout(
 export function waitBeforeSend<T>(
   promise: Promise<T>,
   deadlineAt?: number,
-  signal?: AbortSignal,
-  cancel?: () => void
+  signal?: AbortSignal
 ): Promise<T> {
   if (signal?.aborted) {
     void promise.catch(() => undefined);
@@ -241,16 +196,9 @@ export function waitBeforeSend<T>(
       remaining === undefined
         ? undefined
         : setTimeout(() => {
-            finish(() => {
-              cancel?.();
-              reject(new RconDeadlineError());
-            });
+            finish(() => reject(new RconDeadlineError()));
           }, remaining);
-    const onAbort = () =>
-      finish(() => {
-        cancel?.();
-        reject(new RconCancelledError());
-      });
+    const onAbort = () => finish(() => reject(new RconCancelledError()));
     const finish = (callback: () => void) => {
       if (settled) return;
       settled = true;
@@ -266,7 +214,7 @@ export function waitBeforeSend<T>(
   });
 }
 
-function destroyCurrentConnection(conn: Rcon, isManagedConnection: () => boolean): void {
+function destroyCurrentConnection(conn: RconClient, isManagedConnection: () => boolean): void {
   try {
     if (isManagedConnection()) conn.connection.destroy();
   } catch {

@@ -5,10 +5,7 @@ import logger from '../infrastructure/logging';
 import type { RconManager } from '../integrations/rcon';
 import type { RedisClient } from '../infrastructure/redis';
 
-export function parsePanelPort(raw: unknown, fallback: number): number {
-  const value = Number(raw);
-  return Number.isInteger(value) && value >= 0 && value <= 65535 ? value : fallback;
-}
+const REDIS_QUIT_TIMEOUT_MS = 2000;
 
 async function runShutdownTask(
   component: string,
@@ -39,13 +36,35 @@ async function closeRconConnections(rcon: RconManager): Promise<void> {
   }
 }
 
-function listenForHttpRequests(app: Express, port: number): HttpServer {
-  const server = app.listen(port, () => {
-    const address = server.address();
-    const actualPort = address && typeof address === 'object' && address.port ? address.port : port;
-    logger.info({ port: actualPort }, 'Server is running');
+/** `quit` waits for a reply, so a Redis that is gone or silent must not hold up the shutdown. */
+async function closeRedisClient(client: RedisClient): Promise<void> {
+  if (!client?.isOpen) return;
+  if (client.isReady) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const patience = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), REDIS_QUIT_TIMEOUT_MS);
+    });
+    const finished = await Promise.race([client.quit().then(() => true as const), patience]);
+    clearTimeout(timer);
+    if (finished) return;
+  }
+  client.destroy();
+}
+
+function listenForHttpRequests(app: Express, port: number): Promise<HttpServer> {
+  return new Promise((resolve, reject) => {
+    // Express hands a listen error, such as a busy port, to this callback.
+    const server = app.listen(port, (error?: Error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      const address = server.address();
+      const actualPort = address && typeof address === 'object' ? address.port : port;
+      logger.info({ port: actualPort }, 'Server is running');
+      resolve(server);
+    });
   });
-  return server;
 }
 
 function createShutdownHandler(
@@ -74,9 +93,9 @@ function createShutdownHandler(
       runShutdownTask('http', () => closeHttpServer(server)),
       runShutdownTask('rcon', () => closeRconConnections(dependencies.rcon)),
     ]);
-    const redisClosed = await runShutdownTask('redis', async () => {
-      if (dependencies.redisClient) await dependencies.redisClient.quit();
-    });
+    const redisClosed = await runShutdownTask('redis', () =>
+      closeRedisClient(dependencies.redisClient)
+    );
     const databaseClosed = await runShutdownTask('database', () => {
       dependencies.db.close();
     });
@@ -91,7 +110,7 @@ export function startPanelApp(
   dependencies: { db: Database.Database; rcon: RconManager; redisClient: RedisClient }
 ): void {
   void (async () => {
-    const server = listenForHttpRequests(app, port);
+    const server = await listenForHttpRequests(app, port);
     const shutdown = createShutdownHandler(server, dependencies);
     process.on('SIGTERM', () => void shutdown('SIGTERM'));
     process.on('SIGINT', () => void shutdown('SIGINT'));

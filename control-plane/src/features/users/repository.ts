@@ -8,6 +8,16 @@ export interface AccessibleServer {
   serverPort: number;
 }
 
+export interface UserListItem {
+  id: number;
+  username: string;
+  is_admin: number;
+  /** `exclusive` servers are deleted together with this user. */
+  servers: Array<AccessibleServer & { exclusive: boolean }>;
+}
+
+export type AccessChange = 'changed' | 'unchanged' | 'user_not_found' | 'last_user';
+
 export interface UserDeletionResult {
   userDeleted: boolean;
   deletedServerIds: number[];
@@ -70,32 +80,61 @@ export function createUsersRepository(db: Database.Database) {
   const insertServerAccessStmt = db.prepare(
     `INSERT OR IGNORE INTO server_access (user_id, server_id) VALUES (?, ?)`
   );
-  const selectPasswordStmt = db.prepare(`SELECT password FROM users WHERE id = ?`);
-  const updatePasswordStmt = db.prepare(`UPDATE users SET password = ? WHERE id = ?`);
+  const updatePasswordStmt = db.prepare(
+    `UPDATE users SET password = @password WHERE id = @userId AND password = ifnull(@previous, password)`
+  );
   const selectUserIdByUsernameStmt = db.prepare(`SELECT id FROM users WHERE username = ?`);
   const listUsersStmt = db.prepare(`SELECT id, username, is_admin FROM users ORDER BY id`);
+  const listGrantsStmt = db.prepare(`
+  SELECT sa.user_id, s.id, s.serverIP, s.serverPort,
+         (SELECT COUNT(*) FROM server_access other WHERE other.server_id = s.id) AS users
+    FROM server_access sa
+    JOIN servers s ON s.id = sa.server_id
+   ORDER BY s.id
+`);
+  const deleteServerAccessStmt = db.prepare(
+    `DELETE FROM server_access WHERE user_id = ? AND server_id = ?`
+  );
+  const countServerUsersStmt = db
+    .prepare(`SELECT COUNT(*) FROM server_access WHERE server_id = ?`)
+    .pluck();
+  const selectUserStmt = db.prepare(`SELECT 1 FROM users WHERE id = ?`);
+  const updateRoleStmt = db.prepare(`UPDATE users SET is_admin = ? WHERE id = ?`);
 
   function getAccessibleServers(userId: number | undefined): AccessibleServer[] {
     return selectAccessibleServersStmt.all(userId) as AccessibleServer[];
   }
 
-  function findUserPassword(userId: number | undefined): { password: string } | undefined {
-    return selectPasswordStmt.get(userId) as { password: string } | undefined;
+  /** With `previous`, only if that is still the stored hash. */
+  function updateUserPassword(userId: number, password: string, previous?: string): boolean {
+    return updatePasswordStmt.run({ userId, password, previous: previous ?? null }).changes > 0;
   }
 
-  function updateUserPassword(userId: number | undefined, password: string): void {
-    updatePasswordStmt.run(password, userId);
+  function setUserRole(userId: number, isAdmin: boolean): boolean {
+    return updateRoleStmt.run(isAdmin ? 1 : 0, userId).changes > 0;
   }
+
+  const setServerAccess = db.transaction(
+    (userId: number, serverId: number, granted: boolean): AccessChange => {
+      if (!selectUserStmt.get(userId)) return 'user_not_found';
+      if (granted) {
+        return insertServerAccessStmt.run(userId, serverId).changes > 0 ? 'changed' : 'unchanged';
+      }
+      if (deleteServerAccessStmt.run(userId, serverId).changes === 0) return 'unchanged';
+      if (countServerUsersStmt.get(serverId) !== 0) return 'changed';
+      // A server without users could not be reached or removed in the panel any more.
+      insertServerAccessStmt.run(userId, serverId);
+      return 'last_user';
+    }
+  );
 
   function userNameExists(username: string): boolean {
     return Boolean(selectUserIdByUsernameStmt.get(username));
   }
 
-  function initialServerAccessIsValid(
-    serverId: number | undefined,
-    userId: number | undefined
-  ): boolean {
-    return serverId === undefined || Boolean(selectAccessibleServerStmt.get(serverId, userId));
+  /** Administrators hand out only servers they can use themselves. */
+  function canGrantServer(serverId: number, administratorId: number | undefined): boolean {
+    return Boolean(selectAccessibleServerStmt.get(serverId, administratorId));
   }
 
   function createUser(username: string, password: string, serverId: number | undefined): number {
@@ -109,19 +148,34 @@ export function createUsersRepository(db: Database.Database) {
     })();
   }
 
-  function listUsers(): { id: number; username: string; is_admin: number }[] {
-    return listUsersStmt.all() as { id: number; username: string; is_admin: number }[];
+  function listUsers(): UserListItem[] {
+    const users = listUsersStmt.all() as Array<Omit<UserListItem, 'servers'>>;
+    const grants = listGrantsStmt.all() as Array<
+      AccessibleServer & { user_id: number; users: number }
+    >;
+    return users.map((user) => ({
+      ...user,
+      servers: grants
+        .filter((grant) => grant.user_id === user.id)
+        .map(({ id, serverIP, serverPort, users: count }) => ({
+          id,
+          serverIP,
+          serverPort,
+          exclusive: count === 1,
+        })),
+    }));
   }
 
   return {
     getAccessibleServers,
-    findUserPassword,
     updateUserPassword,
     userNameExists,
-    initialServerAccessIsValid,
+    canGrantServer,
     createUser,
     ...createUserDeletion(db),
     listUsers,
+    setServerAccess,
+    setUserRole,
   };
 }
 

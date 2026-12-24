@@ -7,5 +7,5 @@ export function restoreRoundFromInput(value: string): number | null {
 
 export function workshopIdFromInput(value: string): string | null {
   if (/^\d{5,20}$/.test(value)) return value;
-  return value.match(/(?:id=|filedetails\/\?id=)(\d{5,20})/)?.[1] ?? null;
+  return value.match(/id=(\d{5,20})/)?.[1] ?? null;
 }

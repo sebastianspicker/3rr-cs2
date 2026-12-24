@@ -2,7 +2,11 @@ import express from 'express';
 import type Database from 'better-sqlite3';
 import type { RequestHandler } from 'express';
 import logger from '../../../infrastructure/logging';
-import { isValidServerHostResolved, type RconManager } from '../../../integrations/rcon';
+import {
+  connectFailureText,
+  resolveServerHost,
+  type RconManager,
+} from '../../../integrations/rcon';
 import {
   RCON_CREDENTIAL_STORAGE_ERROR,
   RconSecretDecryptError,
@@ -42,16 +46,26 @@ export function createServerLifecycleRoutes(
       if (!serverId) return;
       const server = repository.findAccessibleServerFull(serverId, req.session.user?.id);
       if (!server) return res.status(404).json({ error: 'Server not found' });
-      if (!(await isValidServerHostResolved(server.serverIP))) {
+      const resolved = await resolveServerHost(server.serverIP);
+      if ('rejection' in resolved && resolved.rejection !== 'unresolved') {
         logger.warn(
           { server_id: serverId, serverIP: server.serverIP },
           '[server] reconnect blocked: IP resolves to a blocked local/control range'
         );
         return res.status(400).json({ error: 'Server address resolves to a disallowed IP range' });
       }
+      if ('rejection' in resolved && rcon.getConnectionInfo(serverId)?.connected) {
+        // Reconnecting would close a connection that works.
+        return res
+          .status(502)
+          .json({ error: 'The host name cannot be resolved now; the connection was kept' });
+      }
       if (!(await rcon.connectServer(server))) {
+        const failure = rcon.getConnectionInfo(serverId)?.failure;
         return res.status(502).json({
-          error: 'Unable to establish an authenticated RCON connection for this server',
+          error: failure
+            ? connectFailureText(failure)
+            : 'Unable to establish an authenticated RCON connection for this server',
         });
       }
       res.status(200).json({ message: 'Reconnected successfully' });

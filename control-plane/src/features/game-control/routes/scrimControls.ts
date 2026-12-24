@@ -10,7 +10,8 @@ import { createRouteRateLimit } from '../../../shared/routeRateLimit';
 
 const routeRateLimit = createRouteRateLimit();
 
-const VALID_OT_ROUNDS = [3, 5, 6] as const;
+/** Total rounds per overtime, so an even number: 6 is the usual MR3. */
+const VALID_OT_ROUNDS = [4, 6, 10] as const;
 
 export function registerScrimControls(
   router: Router,
@@ -34,6 +35,7 @@ export function registerScrimControls(
       }
       const otRounds = parseIntBody(req.body?.ot_rounds);
       if (
+        enable === 1 &&
         !requireAllowlisted(
           res,
           otRounds,
@@ -47,16 +49,20 @@ export function registerScrimControls(
           user: req.session?.user?.username ?? 'unknown',
           action: 'set-overtime',
           enable,
-          ot_rounds: otRounds,
+          otRounds,
         },
         '[game] action'
       );
+      if (enable === 0) {
+        await runGameCmdSequence(server_id, ['mp_overtime_enable 0']);
+        return res.status(200).json({ message: 'Overtime command sent: disable.' });
+      }
       await runGameCmdSequence(server_id, [
-        `mp_overtime_enable ${enable}`,
+        'mp_overtime_enable 1',
         `mp_overtime_maxrounds ${otRounds}`,
       ]);
       return res.status(200).json({
-        message: `Overtime command sequence sent: ${enable ? 'enable' : 'disable'}, MR${otRounds}.`,
+        message: `Overtime command sequence sent: ${otRounds} rounds (MR${otRounds / 2}).`,
       });
     } catch (err) {
       sendGameRouteError(res, err, 'set-overtime');

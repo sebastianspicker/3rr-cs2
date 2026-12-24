@@ -1,6 +1,11 @@
 /** Converts validated setup choices into an ordered, safe RCON command sequence. */
 import { getMapsForMode, mapsConfig } from '../../game-catalog/mapsConfig';
-import { sanitizeCfgName, sanitizeString, MAX_TEAM_NAME_LEN } from '../../../integrations/rcon';
+import {
+  sanitizeCfgName,
+  sanitizeString,
+  unsupportedTextProblem,
+  MAX_TEAM_NAME_LEN,
+} from '../../../integrations/rcon';
 import type { createGameRouteFactories } from './gameRouteFactories';
 import type { z } from 'zod';
 import type { SetupGameBodySchema } from './matchContracts';
@@ -12,18 +17,19 @@ export interface ValidatedSetup {
   gameMode: string;
   mapName: string;
   execFile: string;
+  engineType: number;
+  engineMode: number;
   team1: string;
   team2: string;
 }
 
-function modeConfig(gameType: string, gameMode: string): { exec: string } | string {
+type ModeConfig = (typeof mapsConfig.gameTypes)[string]['gameModes'][string];
+
+function modeConfig(gameType: string, gameMode: string): ModeConfig | string {
   const type = Object.entries(mapsConfig.gameTypes).find(([name]) => name === gameType)?.[1];
   if (!type) return 'Unknown game type';
-  if (type.comingSoon === true) return 'This game type is not yet available';
   const mode = Object.entries(type.gameModes).find(([name]) => name === gameMode)?.[1];
-  if (!mode) return 'Unknown game mode';
-  if (mode.comingSoon === true) return 'This game mode is not yet available';
-  return mode;
+  return mode ?? 'Unknown game mode';
 }
 
 export function validateSetup(body: SetupBody): ValidatedSetup | string {
@@ -39,6 +45,10 @@ export function validateSetup(body: SetupBody): ValidatedSetup | string {
   if (!allowedMaps.includes(mapName)) {
     return `selectedMap must be one of: ${allowedMaps.join(', ')}`;
   }
+  for (const team of [body.team1, body.team2]) {
+    const problem = unsupportedTextProblem(team);
+    if (problem) return `Team name: ${problem}`;
+  }
   const execFile = sanitizeCfgName(mode.exec);
   if (!execFile) return 'Invalid exec config name';
   return {
@@ -46,6 +56,8 @@ export function validateSetup(body: SetupBody): ValidatedSetup | string {
     gameMode: body.game_mode,
     mapName,
     execFile,
+    engineType: mode.engineType,
+    engineMode: mode.engineMode,
     team1: sanitizeString(body.team1, MAX_TEAM_NAME_LEN),
     team2: sanitizeString(body.team2, MAX_TEAM_NAME_LEN),
   };
@@ -57,7 +69,12 @@ export async function applySetup(
   serverId: string,
   setup: ValidatedSetup
 ): Promise<void> {
-  const commands = [`exec ${setup.execFile}`];
+  // The Competitive preset is the shared warmup CFG, which must not choose a mode itself.
+  const commands = [
+    `exec ${setup.execFile}`,
+    `game_type ${setup.engineType}`,
+    `game_mode ${setup.engineMode}`,
+  ];
   if (setup.team1) commands.push(`mp_teamname_1 "${setup.team1}"`);
   if (setup.team2) commands.push(`mp_teamname_2 "${setup.team2}"`);
   commands.push(mapLoadCommand(setup.mapName));

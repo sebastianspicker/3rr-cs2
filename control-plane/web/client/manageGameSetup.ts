@@ -1,8 +1,9 @@
 /** Catalog-backed setup inputs and a single deliberate mutation. */
-import { ApiError, sendPostRequest, fetchJson, showToast, toastError, withLoading } from './common';
-import { el, on, setText } from './manageShared';
+import { ApiError, sendPostRequest, fetchJson, runAction, showToast } from './common';
+import { buttonOf, el, on, setText } from './manageShared';
 import {
   beginSessionSetup,
+  cancelSessionSetup,
   initSessionFlow,
   showSessionResult,
   titleCase,
@@ -33,15 +34,15 @@ function elements(): SetupElements | undefined {
     : undefined;
 }
 
-function status(message: string, failed = false): void {
+function status(message: string, retryable = false, refused = retryable): void {
   const node = el('#setup-status');
   if (node) {
     node.hidden = !message;
     node.textContent = message;
-    node.className = `alert ${failed ? 'alert-danger' : 'alert-secondary'}`;
+    node.className = `alert ${refused ? 'alert-danger' : 'alert-secondary'}`;
   }
   const retry = el('#setup-retry');
-  if (retry) retry.hidden = !failed;
+  if (retry) retry.hidden = !retryable;
 }
 
 function replaceOptions(
@@ -156,17 +157,21 @@ async function submit(serverId: string, e: SetupElements): Promise<void> {
   e.form.setAttribute('aria-busy', 'true');
   status('Sending setup commands. This may interrupt play.');
   try {
-    await sendPostRequest('/api/setup-game', { ...selection });
-    showSessionResult(selection);
+    const reply = await sendPostRequest('/api/setup-game', { ...selection });
+    // The panel may have changed the names; the result shows what was really sent.
+    const { requested_setup: sent } = reply as { requested_setup?: Partial<SessionSetup> };
+    showSessionResult({ ...selection, team1: sent?.team1 ?? '', team2: sent?.team2 ?? '' });
+    if (reply.partial) showToast(reply.message, 'info');
     status('');
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Setup request failed.';
     if (
       error instanceof ApiError &&
-      ([400, 403, 429].includes(error.status) ||
+      ([400, 401, 403, 404, 429].includes(error.status) ||
         (error.details.outcome === 'not_sent' && !error.details.applied_commands?.length))
     ) {
-      status(message);
+      cancelSessionSetup();
+      status(message, false, true);
       el('#setup-status')?.focus();
     } else {
       showSessionResult(selection, message);
@@ -209,18 +214,8 @@ export function initGameSetup(serverId: string): void {
   });
   void loadChoices(e, true, e.mode.dataset.requestedMode ?? '', e.map.dataset.requestedMap ?? '');
   on('#setMapGroupBtn', 'click', (event) => {
-    const button = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
     const group = el<HTMLSelectElement>('#mapGroupSelect')?.value ?? '';
-    if (!group) {
-      showToast('Select a map group first.', 'error');
-      return;
-    }
-    withLoading(button, () =>
-      sendPostRequest('/api/set-mapgroup', { server_id: serverId, group })
-        .then((data) => {
-          showToast(data.message, 'success');
-        })
-        .catch(toastError('Set map group failed.'))
-    );
+    if (group) runAction(buttonOf(event), '/api/set-mapgroup', { server_id: serverId, group });
+    else showToast('Select a map group first.', 'info');
   });
 }

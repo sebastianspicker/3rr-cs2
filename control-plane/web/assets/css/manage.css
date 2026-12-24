@@ -1,9 +1,5 @@
 /* One server: identity, readout, property-sheet tabs, and the tools inside. */
 
-.manage-breadcrumb {
-  display: none;
-}
-
 /* Identity: which server this is, and the actions that apply to all of it. */
 .manage-header {
   align-items: end;
@@ -40,19 +36,13 @@
   overflow-wrap: anywhere;
 }
 
-.manage-header #manage-status-dot,
-.manage-header #manage-observed-at,
-#rcon-console-status-badge {
-  display: none;
-}
-
 .manage-header-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
 }
 
-.manage-initial-alert {
+.manage-alert {
   margin-bottom: var(--s-3);
 }
 
@@ -65,6 +55,7 @@
 .truth-rail > .truth-rail-inner {
   align-items: stretch;
   display: grid;
+  gap: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
 }
@@ -137,14 +128,21 @@
   grid-column: 1 / -1;
 }
 
+/* The tab is the frame; panels inside it are only headed sections. */
 .manage-tabpanel .panel {
   align-self: start;
-}
-
-.manage-tabpanel .session-panel {
   border: 0;
   margin: 0;
   padding: 0;
+}
+
+.manage-tabpanel .panel-header {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--s-2);
+}
+
+#manage-panel-match {
+  gap: var(--s-6) var(--s-8);
 }
 
 .manage-tabpanel > .session-steps {
@@ -434,10 +432,6 @@
   padding-bottom: var(--s-2);
 }
 
-.setup-advanced > .btn {
-  margin-block: var(--s-2) var(--s-4);
-}
-
 .workshop-favorites .panel-subheader {
   margin-bottom: var(--s-2);
 }
@@ -683,7 +677,7 @@
 
 .rcon-message-panel > summary span {
   color: var(--muted);
-  flex: 1 0 100%;
+  flex: 1 0 calc(100% - 30px);
   font-size: var(--fs-small);
   font-weight: 500;
   margin: -6px 0 var(--s-2) 30px;
@@ -702,7 +696,7 @@
 }
 
 .practice-groups {
-  column-gap: var(--s-6);
+  column-gap: var(--s-8);
   row-gap: var(--s-5);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -712,8 +706,7 @@
   min-width: 0;
 }
 
-.practice-group > .section-label:first-child,
-.panel > .section-label:first-of-type {
+.practice-group > .section-label:first-child {
   margin-top: 0;
 }
 
@@ -723,25 +716,4 @@
   display: block;
   font-size: var(--fs-small);
   margin-top: var(--s-1);
-}
-
-.match-panel .panel-header,
-.scrim-panel .panel-header,
-.practice-panel .panel-header,
-.players-panel .panel-header,
-.observed-panel .panel-header {
-  border-bottom: 1px solid var(--line);
-  margin: calc(var(--s-5) * -1) calc(var(--s-5) * -1) var(--s-4);
-  padding: var(--s-2) var(--s-5);
-}
-
-/* A lone group box inside a sheet would be a frame in a frame. */
-#manage-panel-players > .players-panel {
-  border: 0;
-  padding: 0;
-}
-
-#manage-panel-players > .players-panel .panel-header {
-  margin: 0 0 var(--s-3);
-  padding: 0 0 var(--s-3);
 }

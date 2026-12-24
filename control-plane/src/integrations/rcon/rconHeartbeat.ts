@@ -5,20 +5,16 @@ import { executeRconHeartbeatWithTimeout } from './rconConnection';
 import type { RconCommandExecutor } from './rconCommandExecutor';
 import type { RconScheduledTaskContext } from './rconScheduler';
 import type { RconSocketRegistry } from './rconSocketRegistry';
-import type { RconExecutionOptions, ServerInfo } from './rconTypes';
+import type { RconExecutionOptions } from './rconTypes';
 
 interface RconHeartbeatOptions {
   intervalMs: number;
   maxIntervalMs: number;
   timeoutMs: number;
-  isRemoved: (serverId: string) => boolean;
-  isShuttingDown: () => boolean;
+  /** False once the server is removed or the panel shuts down. */
+  isActive: (serverId: string) => boolean;
   createDeadline: () => number;
-  reconnect: (
-    serverId: string,
-    server: ServerInfo,
-    options: RconExecutionOptions
-  ) => Promise<boolean>;
+  reconnect: (serverId: string, options: RconExecutionOptions) => Promise<boolean>;
 }
 
 export class RconHeartbeatSupervisor {
@@ -36,16 +32,8 @@ export class RconHeartbeatSupervisor {
     this.failures.delete(serverId);
   }
 
-  removeServer(serverId: string): void {
-    this.resetServer(serverId);
-  }
-
-  failureCount(serverId: string): number {
-    return this.failures.get(serverId) ?? 0;
-  }
-
   stopServer(serverId: string): void {
-    clearInterval(this.sockets.getDetails(serverId)?.heartbeatInterval);
+    this.clearInterval(serverId);
     this.clearRetry(serverId);
   }
 
@@ -55,120 +43,105 @@ export class RconHeartbeatSupervisor {
     this.retryTimers.clear();
   }
 
-  start(serverId: string, server: ServerInfo, intervalMs = this.options.intervalMs): void {
+  start(serverId: string, intervalMs = this.options.intervalMs): void {
     const details = this.sockets.getDetails(serverId);
     if (!details) return;
-    this.clearRetry(serverId);
-    this.clearInterval(serverId);
+    this.stopServer(serverId);
     // Timers outlive the request that may have started them; keep its context out.
     details.heartbeatInterval = executionContext.exit(() =>
       setInterval(() => {
-        void this.send(serverId, server).catch((error) => {
+        void this.send(serverId).catch((error) => {
           logger.error({ server_id: serverId, err: error }, '[heartbeat] Interval check failed');
         });
       }, intervalMs)
     );
   }
 
-  send(
-    serverId: string,
-    server: ServerInfo,
-    deadlineAt = this.options.createDeadline()
-  ): Promise<void> {
-    if (this.options.isRemoved(serverId)) return Promise.resolve();
-    return this.commands.heartbeat(serverId, deadlineAt, (context) =>
-      this.run(serverId, server, context)
-    );
+  /** Keeps trying in the background after a failed connection attempt. */
+  retryLater(serverId: string, minimumDelayMs = 0): void {
+    this.scheduleRetry(serverId, Math.max(this.backoff(serverId), minimumDelayMs));
   }
 
-  private async run(
-    serverId: string,
-    server: ServerInfo,
-    context: RconScheduledTaskContext
-  ): Promise<void> {
-    if (this.options.isRemoved(serverId)) return;
+  send(serverId: string, deadlineAt = this.options.createDeadline()): Promise<void> {
+    if (!this.options.isActive(serverId)) return Promise.resolve();
+    return this.commands.heartbeat(serverId, deadlineAt, (context) => this.run(serverId, context));
+  }
+
+  private async run(serverId: string, context: RconScheduledTaskContext): Promise<void> {
+    if (!this.options.isActive(serverId)) return;
     context.throwIfUnavailable();
     const connection = this.sockets.get(serverId);
-    if (!connection?.connection.writable) {
-      await this.handleError(
-        serverId,
-        server,
-        new Error('RCON connection is not writable'),
-        context
-      );
-      return;
+    let failure: unknown = new Error('RCON connection is not writable');
+    if (connection?.connection.writable) {
+      try {
+        await executeRconHeartbeatWithTimeout(connection, this.options.timeoutMs, context);
+        this.markSuccess(serverId);
+        return;
+      } catch (error) {
+        failure = error;
+      }
     }
-    try {
-      await executeRconHeartbeatWithTimeout(connection, this.options.timeoutMs, context);
-      this.markSuccess(serverId, server);
-    } catch (error) {
-      await this.handleError(serverId, server, error, context);
-    }
+    // A connection that replaced the checked one in the meantime has its own heartbeat.
+    const current = this.sockets.get(serverId);
+    if (current && current !== connection) return;
+    await this.recover(serverId, failure, context);
   }
 
-  private markSuccess(serverId: string, server: ServerInfo): void {
+  private markSuccess(serverId: string): void {
     const details = this.sockets.getDetails(serverId);
     if (!details) return;
-    this.clearRetry(serverId);
     details.connected = true;
-    const recovered = this.failureCount(serverId) > 0;
-    this.failures.delete(serverId);
-    details.heartbeatFailures = 0;
-    if (recovered) this.start(serverId, server);
+    if (this.failures.delete(serverId)) this.start(serverId);
   }
 
-  private async handleError(
+  private async recover(
     serverId: string,
-    server: ServerInfo,
     error: unknown,
     context: RconScheduledTaskContext
   ): Promise<void> {
+    if (!this.options.isActive(serverId)) return;
     logger.warn({ server_id: serverId, err: error }, '[heartbeat] Error, reconnecting');
-    const current = this.sockets.getDetails(serverId);
-    if (current) current.connected = false;
-    const failures = Math.min(this.failureCount(serverId) + 1, 30);
-    this.failures.set(serverId, failures);
-    const backoff = Math.min(this.options.intervalMs * 2 ** failures, this.options.maxIntervalMs);
+    const details = this.sockets.getDetails(serverId);
+    if (details) details.connected = false;
+    this.failures.set(serverId, Math.min((this.failures.get(serverId) ?? 0) + 1, 30));
+    const backoff = this.backoff(serverId);
     if (context.deadlineAt <= Date.now() || context.signal?.aborted) {
-      if (!this.options.isRemoved(serverId) && !this.options.isShuttingDown()) {
-        this.scheduleRetry(serverId, server, backoff);
-      }
+      this.scheduleRetry(serverId, backoff);
       return;
     }
     let reconnected = false;
     try {
-      reconnected = await this.options.reconnect(serverId, server, {
+      reconnected = await this.options.reconnect(serverId, {
         deadlineAt: context.deadlineAt,
         signal: context.signal,
-        classification: 'heartbeat',
       });
     } catch (reconnectError) {
       logger.error({ server_id: serverId, err: reconnectError }, '[heartbeat] Reconnect failed');
     }
-    if (this.options.isRemoved(serverId) || this.options.isShuttingDown()) return;
-    const details = this.sockets.getDetails(serverId);
-    if (reconnected && details) {
-      details.heartbeatFailures = failures;
-      this.start(serverId, server, backoff);
-    } else {
-      this.scheduleRetry(serverId, server, backoff);
-    }
+    if (!this.options.isActive(serverId)) return;
+    if (reconnected) this.start(serverId, backoff);
+    // A failed attempt has usually scheduled its own retry already.
+    else if (!this.retryTimers.has(serverId)) this.scheduleRetry(serverId, backoff);
     logger.info(
       { server_id: serverId, backoff_ms: backoff },
       '[heartbeat] Backoff, next check scheduled'
     );
   }
 
-  private scheduleRetry(serverId: string, server: ServerInfo, delayMs: number): void {
-    this.clearInterval(serverId);
-    this.clearRetry(serverId);
-    if (this.options.isRemoved(serverId) || this.options.isShuttingDown()) return;
+  private backoff(serverId: string): number {
+    const failures = this.failures.get(serverId) ?? 0;
+    return Math.min(this.options.intervalMs * 2 ** failures, this.options.maxIntervalMs);
+  }
+
+  private scheduleRetry(serverId: string, delayMs: number): void {
+    this.stopServer(serverId);
+    if (!this.options.isActive(serverId)) return;
     const retryTimer = executionContext.exit(() =>
       setTimeout(() => {
         this.retryTimers.delete(serverId);
-        void this.send(serverId, server).catch((error) => {
+        void this.send(serverId).catch((error) => {
           logger.error({ server_id: serverId, err: error }, '[heartbeat] Scheduled retry failed');
-          this.scheduleRetry(serverId, server, delayMs);
+          this.scheduleRetry(serverId, delayMs);
         });
       }, delayMs)
     );
@@ -176,8 +149,7 @@ export class RconHeartbeatSupervisor {
   }
 
   private clearRetry(serverId: string): void {
-    const retryTimer = this.retryTimers.get(serverId);
-    if (retryTimer !== undefined) clearTimeout(retryTimer);
+    clearTimeout(this.retryTimers.get(serverId));
     this.retryTimers.delete(serverId);
   }
 

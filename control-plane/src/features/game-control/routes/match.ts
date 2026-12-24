@@ -18,9 +18,10 @@ export function createMatchRouter(
   access: ServerAccess
 ): express.Router {
   const router = express.Router();
-  router.use(createMatchSetupRoutes(rcon, isAuthenticated, access, createMatchRepository(db)));
+  const repository = createMatchRepository(db);
+  router.use(createMatchSetupRoutes(rcon, isAuthenticated, access, repository));
   router.use(createMatchBackupRoutes(rcon, isAuthenticated, access));
-  router.use(createMatchAdvancedRoutes(rcon, isAuthenticated, access));
+  router.use(createMatchAdvancedRoutes(rcon, isAuthenticated, access, repository));
   router.use(createMatchRconRoutes(rcon, isAuthenticated, access, createRconHistoryRepository(db)));
   return router;
 }

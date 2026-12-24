@@ -15,7 +15,7 @@ export async function restoreLatestBackup(
   if (backup.backup_state === 'file') {
     await runGameCmdSequence(serverId, [
       `mp_backup_restore_load_file ${backup.file}`,
-      'css_matchzy_pause',
+      'css_forcepause',
     ]);
     return {
       status: 200,

@@ -1,5 +1,6 @@
 /** SQLite persistence for server inventory, access grants, and per-server requested setup. */
 import type Database from 'better-sqlite3';
+import { canonicalServerHost } from '../../integrations/rcon';
 import { selectAccessibleServerSql, selectAccessibleServersSql } from '../server-access/repository';
 
 export interface ServerRow {
@@ -22,15 +23,18 @@ export type PersistServerResult = { serverId: number } | { serverId: null; maxim
 
 function createServerPersistence(db: Database.Database) {
   // Add / share
-  const insertServerStmt = db.prepare(
-    `INSERT OR IGNORE INTO servers (serverIP, serverPort, rconPassword, owner_id) VALUES (?, ?, ?, ?)`
-  );
+  // Ids are never used twice: a page still open for a deleted server must not control the next
+  // one. Counting on from the current second does that without a change to the schema.
+  const insertServerStmt = db.prepare(`
+    INSERT OR IGNORE INTO servers (id, serverIP, serverPort, rconPassword, owner_id)
+    SELECT MAX(COALESCE(MAX(id), 0) + 1, unixepoch()), ?, ?, ?, ? FROM servers
+  `);
   const insertServerAccessStmt = db.prepare(
     `INSERT OR IGNORE INTO server_access (user_id, server_id) VALUES (?, ?)`
   );
   const updateServerPasswordStmt = db.prepare(`UPDATE servers SET rconPassword = ? WHERE id = ?`);
-  const selectServerByIpPortStmt = db.prepare(
-    `SELECT id, rconPassword FROM servers WHERE serverIP = ? AND serverPort = ?`
+  const selectServersByPortStmt = db.prepare(
+    `SELECT id, serverIP FROM servers WHERE serverPort = ?`
   );
   const countServersByOwnerStmt = db.prepare(
     `SELECT COUNT(*) AS count FROM server_access WHERE user_id = ?`
@@ -39,12 +43,11 @@ function createServerPersistence(db: Database.Database) {
     `SELECT 1 FROM server_access WHERE user_id = ? AND server_id = ?`
   );
 
-  function findServerByIpPort(
-    serverIP: string,
-    serverPort: number
-  ): { id: number; rconPassword: string } | undefined {
-    return selectServerByIpPortStmt.get(serverIP, serverPort) as
-      { id: number; rconPassword: string } | undefined;
+  /** Also finds rows that were saved in another spelling of the same address. */
+  function findServerByIpPort(serverIP: string, serverPort: number): { id: number } | undefined {
+    const wanted = canonicalServerHost(serverIP);
+    const rows = selectServersByPortStmt.all(serverPort) as Array<{ id: number; serverIP: string }>;
+    return rows.find((row) => canonicalServerHost(row.serverIP) === wanted);
   }
 
   function ownerCannotAddServer(ownerId: number, existingId: number | undefined): boolean {
@@ -65,8 +68,7 @@ function createServerPersistence(db: Database.Database) {
       return existingId;
     }
     const insertResult = insertServerStmt.run(serverIP, serverPort, encryptedPassword, ownerId);
-    const inserted = selectServerByIpPortStmt.get(serverIP, serverPort) as
-      { id: number } | undefined;
+    const inserted = findServerByIpPort(serverIP, serverPort);
     if (insertResult.changes === 0 && inserted) {
       updateServerPasswordStmt.run(encryptedPassword, inserted.id);
     }
@@ -80,8 +82,7 @@ function createServerPersistence(db: Database.Database) {
       encryptedPassword: string,
       ownerId: number
     ): PersistServerResult => {
-      const existing = selectServerByIpPortStmt.get(serverIP, serverPort) as
-        { id: number } | undefined;
+      const existing = findServerByIpPort(serverIP, serverPort);
       if (ownerCannotAddServer(ownerId, existing?.id))
         return { serverId: null, maximumReached: true };
       const serverId = saveServerRecord(
@@ -117,6 +118,11 @@ function createServerQueries(db: Database.Database) {
   const deleteServerAccessStmt = db.prepare(
     'DELETE FROM server_access WHERE server_id = ? AND user_id = ?'
   );
+  // Out of reach without access, so they go with it. Revoking access as an administrator keeps
+  // them (users/repository.ts), because that can be undone.
+  const deletePersonalDataStmts = ['rcon_command_history', 'workshop_favorites'].map((table) =>
+    db.prepare(`DELETE FROM ${table} WHERE server_id = ? AND user_id = ?`)
+  );
   const deleteOrphanServerStmt = db.prepare(
     'DELETE FROM servers WHERE id = ? AND NOT EXISTS (SELECT 1 FROM server_access WHERE server_id = ?)'
   );
@@ -148,6 +154,7 @@ function createServerQueries(db: Database.Database) {
     (serverId: string, ownerId: number): { found: boolean; serverDeleted: boolean } => {
       const accessResult = deleteServerAccessStmt.run(serverId, ownerId);
       if (accessResult.changes === 0) return { found: false, serverDeleted: false };
+      for (const statement of deletePersonalDataStmts) statement.run(serverId, ownerId);
       const orphanResult = deleteOrphanServerStmt.run(serverId, serverId);
       return { found: true, serverDeleted: orphanResult.changes > 0 };
     }

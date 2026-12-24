@@ -8,6 +8,7 @@ import type { createRconHistoryRepository } from '../../../infrastructure/sqlite
 import { createRecordedCommandExecutor, validatedRconCommand } from './matchRconService';
 import {
   sanitizeString,
+  unsupportedTextProblem,
   MAX_RCON_COMMAND_LEN,
   MAX_SAY_MESSAGE_LEN,
   RCON_BLOCKED_SUMMARY,
@@ -55,6 +56,8 @@ export function createMatchRconRoutes(
     try {
       const server_id = requireAuthorizedServerId(req, res);
       if (!server_id) return;
+      const problem = unsupportedTextProblem(req.body?.message);
+      if (problem) return res.status(400).json({ error: problem });
       const text = sanitizeString(req.body?.message, MAX_SAY_MESSAGE_LEN);
       if (!text) {
         return res.status(400).json({
@@ -66,7 +69,11 @@ export function createMatchRconRoutes(
         '[rcon] say-admin command'
       );
       await rcon.executeCommand(server_id, `say "${text}"`, currentExecutionOptions());
-      return res.status(200).json({ message: 'Say command sent.' });
+      const unchanged = text === String(req.body?.message).trim();
+      return res.status(200).json({
+        message: unchanged ? 'Say command sent.' : `Say command sent as: ${text}`,
+        sent_text: text,
+      });
     } catch (err) {
       sendGameRouteError(res, err, 'say-admin');
       return;

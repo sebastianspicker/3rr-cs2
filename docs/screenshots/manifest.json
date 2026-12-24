@@ -1,9 +1,9 @@
 {
-  "capturedAt": "2026-09-27T06:47:55.501Z",
+  "capturedAt": "2026-12-24T08:23:41.252Z",
   "source": "control-plane Express/EJS application",
   "data": "Disposable SQLite and deterministic RCON fixture; no live CS2 server",
-  "command": "cd control-plane && npm run build && node scripts/capture-screenshots.mjs",
-  "browser": "Chromium 153.0.8010.12",
+  "command": "Private capture script; see README.md",
+  "browser": "Chromium 159.0.8154.112",
   "captures": [
     {
       "file": "01-servers.png",

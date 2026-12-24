@@ -1,12 +1,6 @@
 /** Local setup intent and explicit observation; never treats command acceptance as live state. */
-import {
-  el,
-  formatObserved,
-  setHidden,
-  setMessage,
-  setText,
-  type LiveStatusResponse,
-} from './manageShared';
+import { el, setHidden, setMessage, setText, type LiveStatusResponse } from './manageShared';
+import { formatTime } from './time';
 
 export interface SessionSetup {
   server_id: string;
@@ -24,6 +18,8 @@ let refreshStatus: (() => Promise<LiveStatusResponse | undefined>) | undefined;
 let checking = false;
 let setupFailed = false;
 let submissionGeneration = 0;
+/** Time of the observation that was current when the setup was sent. */
+let observedBeforeSetup: string | null | undefined;
 
 export function titleCase(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : '';
@@ -39,8 +35,8 @@ export function observedMapMatches(
   return !observed.includes('/') && observed === requested.slice(requested.lastIndexOf('/') + 1);
 }
 
-export function playerObservation(data?: LiveStatusResponse): string {
-  return `${data?.humans ?? 'Unknown'} humans · ${data?.bots ?? 'unknown'} bots`;
+function playerObservation(data: LiveStatusResponse): string {
+  return `${data.humans ?? 'Unknown'} humans · ${data.bots ?? 'unknown'} bots`;
 }
 
 export function recordSessionObservation(data: LiveStatusResponse): void {
@@ -48,6 +44,12 @@ export function recordSessionObservation(data: LiveStatusResponse): void {
   const count =
     data.humans === null ? 'Player count not observed' : `${data.humans} players observed`;
   setText('setup-player-warning', count);
+  // Compares two server times; a cached reply from before the setup stays "previous".
+  if (data.observed_at && data.observed_at !== observedBeforeSetup) observedBeforeSetup = undefined;
+  setText(
+    'session-observation-label',
+    observedBeforeSetup === undefined ? 'Observed' : 'Previous observation'
+  );
   const submit = el<HTMLButtonElement>('#send-setup-commands');
   if (submit && !el<HTMLFieldSetElement>('#setup-fields')?.disabled) {
     submit.textContent = `Send setup to ${el('#manage-title')?.textContent ?? 'this server'}`;
@@ -64,15 +66,27 @@ export function beginSessionSetup(): void {
   if (step) step.disabled = true;
 }
 
+/** The setup was refused and nothing was sent: an earlier result can be opened again. */
+export function cancelSessionSetup(): void {
+  const step = el<HTMLButtonElement>('#session-step-result');
+  if (step) step.disabled = !submitted;
+}
+
+/** Highlights the step the Setup tab shows; none while another tab is open. */
+function markStep(current: 'setup' | 'result' | null): void {
+  for (const name of ['setup', 'result'] as const) {
+    const step = el(`#session-step-${name}`);
+    if (name === current) step?.setAttribute('aria-current', 'step');
+    else step?.removeAttribute('aria-current');
+  }
+}
+
 function showResult(result: boolean, focus = true): void {
   const setup = el('#requested-setup');
   const panel = el('#session-result');
   if (setup) setup.hidden = result;
   if (panel) panel.hidden = !result;
-  el('#session-step-setup')?.toggleAttribute('aria-current', !result);
-  if (!result) el('#session-step-setup')?.setAttribute('aria-current', 'step');
-  el('#session-step-result')?.toggleAttribute('aria-current', result);
-  if (result) el('#session-step-result')?.setAttribute('aria-current', 'step');
+  markStep(result ? 'result' : 'setup');
   document.body.classList.toggle('session-showing-result', result);
   document.querySelectorAll<HTMLElement>('.session-advanced').forEach((section) => {
     section.hidden = result;
@@ -114,10 +128,11 @@ export function showSessionResult(payload: SessionSetup, error?: string): void {
   setText('session-previous-map', latest?.map ?? 'Unknown');
   setText(
     'session-previous-time',
-    latest?.observed_at ? formatObserved(latest.observed_at) : 'Not observed'
+    latest?.observed_at ? formatTime(latest.observed_at) : 'Not observed'
   );
   setText('session-result-players', 'Unknown');
   setText('session-observation-state', 'Awaiting a new observation');
+  observedBeforeSetup = latest?.observed_at ?? null;
   setText('session-observation-label', 'Previous observation');
   setHidden('session-pending-result', false);
   setHidden('session-observed-result', true);
@@ -143,13 +158,12 @@ function renderObservation(data: LiveStatusResponse, selection: SessionSetup): v
   setText(
     'session-result-description',
     observed
-      ? `The server reported ${data.map} at ${formatObserved(data.observed_at)}.`
+      ? `The server reported ${data.map} at ${formatTime(data.observed_at)}.`
       : 'The server did not report a map. The requested setup remains unverified.'
   );
   setText('session-observed-map', data.map ?? 'Not reported');
   setText('session-observed-players', playerObservation(data));
-  setText('session-comparison-observed', `Observed · ${formatObserved(data.observed_at)}`);
-  setText('session-observation-label', 'Observed');
+  setText('session-comparison-observed', `Observed · ${formatTime(data.observed_at)}`);
   setHidden('session-pending-result', true);
   setHidden('session-observed-result', false);
   el('#session-result-heading')?.classList.toggle('session-map-matched', matches);
@@ -220,16 +234,9 @@ async function checkMap(): Promise<void> {
 
 export function initSessionFlow(): void {
   document.addEventListener('manage:tab', (event) => {
-    const name = (event as CustomEvent<string>).detail;
     const result = document.body.classList.contains('session-showing-result');
-    for (const [id, selected] of [
-      ['session-step-setup', !result],
-      ['session-step-result', result],
-    ] as const) {
-      const step = document.getElementById(id);
-      if (name === 'setup' && selected) step?.setAttribute('aria-current', 'step');
-      else step?.removeAttribute('aria-current');
-    }
+    const tab = (event as CustomEvent<string>).detail;
+    markStep(tab !== 'setup' ? null : result ? 'result' : 'setup');
   });
   const showSetup = (): void => {
     el<HTMLButtonElement>('[data-manage-tab="setup"]')?.click();

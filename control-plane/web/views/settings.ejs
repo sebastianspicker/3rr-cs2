@@ -23,34 +23,34 @@
       </div>
     </div>
     <div class="route-workspace route-workspace--split settings-workspace">
-      <div class="panel route-main" aria-labelledby="change-password-heading">
+      <section class="panel route-main" aria-labelledby="change-password-heading">
         <div class="panel-header">
           <h2 id="change-password-heading">Change password</h2>
         </div>
-        <form id="change-password-form">
+        <form id="change-password-form" method="post" action="/api/users/change-password">
           <div class="mb-3">
             <label for="current-password" class="form-label">Current password</label>
             <input type="password" id="current-password" name="currentPassword" class="form-control" required autocomplete="current-password">
           </div>
           <div class="mb-3">
             <label for="new-password" class="form-label">New password</label>
-            <input type="password" id="new-password" aria-describedby="password-help change-password-status" name="newPassword" class="form-control" required minlength="12" autocomplete="new-password">
-            <p class="form-help" id="password-help">Use at least 12 characters.</p>
+            <input type="password" id="new-password" aria-describedby="password-help" name="newPassword" class="form-control" required minlength="12" autocomplete="new-password">
+            <p class="form-help" id="password-help">Use 12 to 72 characters.</p>
           </div>
           <div class="mb-3">
             <label for="confirm-password" class="form-label">Confirm new password</label>
-            <input type="password" id="confirm-password" aria-describedby="change-password-status" name="confirmPassword" class="form-control" required autocomplete="new-password">
+            <input type="password" id="confirm-password" name="confirmPassword" class="form-control" required autocomplete="new-password">
           </div>
-          <div id="change-password-status" class="alert mb-3" role="status" aria-live="polite" hidden></div>
+          <div id="change-password-status" class="alert mb-3" role="status" aria-live="polite" tabindex="-1" hidden></div>
           <button id="change-password-submit" type="submit" class="btn btn-primary">Update password</button>
         </form>
-      </div>
+      </section>
       <section class="panel route-aside" aria-labelledby="appearance-heading">
         <div class="panel-header">
           <h2 id="appearance-heading">Appearance</h2>
         </div>
         <p class="text-muted mb-3">Choose a comfortable appearance. Saved only in this browser.</p>
-        <div class="btn-pair" role="radiogroup" aria-label="Theme" id="theme-radiogroup">
+        <div role="radiogroup" aria-label="Theme" id="theme-radiogroup">
           <button type="button" class="btn btn-secondary" role="radio" data-theme-value="dark" id="theme-dark" aria-checked="true">Dark</button>
           <button type="button" class="btn btn-secondary" role="radio" data-theme-value="light" id="theme-light" aria-checked="false">Light</button>
         </div>
@@ -61,136 +61,5 @@
   </div>
   <%- include('partials/footer') %>
   <script src="/js/console.js"></script>
-  <script nonce="<%= cspNonce %>">
-    (function () {
-      var csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
-
-      // Same-origin JSON request: bounded by a timeout, tolerant of non-JSON bodies, and
-      // redirecting to the login page when the session has expired (401).
-      var requestTimeoutMs = 15000;
-      function requestJson(url, init) {
-        var controller = new AbortController();
-        var timer = setTimeout(function () { controller.abort(); }, requestTimeoutMs);
-        init.signal = controller.signal;
-        return fetch(url, init)
-          .then(function (res) {
-            return res.text().then(function (text) {
-              var body = {};
-              try { body = text ? JSON.parse(text) : {}; } catch (parseError) { body = {}; }
-              if (!body || typeof body !== 'object') body = {};
-              // Only the session check's own 401 means "signed out"; a route may use 401 for
-              // other reasons (a wrong current password, for example).
-              if (res.status === 401 && body.error === 'Unauthorized') {
-                window.location.assign('/?expired=1');
-                body.error = 'Session expired. Redirecting to sign in…';
-              }
-              return { ok: res.ok, status: res.status, body: body };
-            });
-          })
-          .finally(function () { clearTimeout(timer); });
-      }
-      function requestErrorMessage(err, fallback) {
-        return err && err.name === 'AbortError' ? 'The request timed out.' : fallback;
-      }
-      document.getElementById('change-password-form').addEventListener('submit', async function (e) {
-        e.preventDefault();
-        if (e.target.getAttribute('aria-busy') === 'true') return;
-        var status = document.getElementById('change-password-status');
-        var currentPassword = document.getElementById('current-password').value;
-        var newPassword = document.getElementById('new-password').value;
-        var confirmPassword = document.getElementById('confirm-password').value;
-        var submitButton = document.getElementById('change-password-submit');
-
-        function setStatus(message, tone) {
-          status.textContent = message;
-          status.className = 'alert mb-3 alert-' + tone;
-          status.hidden = false;
-        }
-
-        if (newPassword !== confirmPassword) {
-          setStatus('New passwords do not match.', 'danger');
-          document.getElementById('confirm-password').setAttribute('aria-invalid', 'true');
-          document.getElementById('confirm-password').focus();
-          return;
-        }
-
-        document.getElementById('confirm-password').removeAttribute('aria-invalid');
-        try {
-          e.target.setAttribute('aria-busy', 'true');
-          submitButton.disabled = true;
-          submitButton.textContent = 'Updating…';
-          var res = await requestJson('/api/users/change-password', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
-            body: JSON.stringify({ currentPassword: currentPassword, newPassword: newPassword })
-          });
-          if (res.ok) {
-            setStatus('Password updated successfully.', 'success');
-            e.target.reset();
-          } else {
-            setStatus(res.body.error || 'Failed to update password.', 'danger');
-          }
-        } catch (err) {
-          setStatus('The result could not be confirmed. Your password may have changed; sign in with the new password to check.', 'danger');
-        } finally {
-          e.target.setAttribute('aria-busy', 'false');
-          submitButton.disabled = false;
-          submitButton.textContent = 'Update password';
-        }
-      });
-
-      // Appearance: client-only theme preference (localStorage key 3rr.theme)
-      var themeButtons = document.querySelectorAll('#theme-radiogroup [data-theme-value]');
-      var themeStatus = document.getElementById('theme-status');
-
-      function currentTheme() {
-        var attr = document.documentElement.getAttribute('data-theme');
-        if (attr === 'light' || attr === 'dark') return attr;
-        try {
-          var stored = localStorage.getItem('3rr.theme');
-          if (stored === 'light' || stored === 'dark') return stored;
-        } catch (e) { /* private mode */ }
-        return 'dark';
-      }
-
-      function applyThemeSelection(value, announce) {
-        document.documentElement.setAttribute('data-theme', value);
-        try {
-          localStorage.setItem('3rr.theme', value);
-        } catch (e) { /* private mode */ }
-        themeButtons.forEach(function (btn) {
-          var active = btn.getAttribute('data-theme-value') === value;
-          btn.setAttribute('aria-checked', active ? 'true' : 'false');
-          btn.tabIndex = active ? 0 : -1;
-          btn.classList.toggle('btn-active', active);
-        });
-        if (announce && themeStatus) {
-          themeStatus.textContent = 'Theme saved for this browser.';
-          themeStatus.hidden = false;
-        }
-      }
-
-      applyThemeSelection(currentTheme(), false);
-      document.getElementById('confirm-password').addEventListener('input', function (event) {
-        event.target.removeAttribute('aria-invalid');
-      });
-      document.getElementById('theme-toggle').addEventListener('click', function () {
-        applyThemeSelection(currentTheme(), false);
-      });
-
-      themeButtons.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          applyThemeSelection(btn.getAttribute('data-theme-value'), true);
-        });
-        btn.addEventListener('keydown', function (event) {
-          if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-          event.preventDefault();
-          var target = event.key === 'Home' ? themeButtons[0] : event.key === 'End' ? themeButtons[1] : themeButtons[btn === themeButtons[0] ? 1 : 0];
-          applyThemeSelection(target.getAttribute('data-theme-value'), true);
-          target.focus();
-        });
-      });
-    })();
-  </script>
 </body>
 </html>

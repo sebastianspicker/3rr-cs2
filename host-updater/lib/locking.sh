@@ -183,7 +183,23 @@ handle_existing_lock() {
     recover_stale_lock "$lock_pid"
 }
 
+# Taking a lock over is several steps (read the PID, remove the files, create the
+# directory again), so only one run at a time may be in here.
 init_lock() {
+    local guard
+    guard="${LOCKDIR%/}.guard"
+    if is_root_user || command -v flock > /dev/null 2>&1; then
+        if [ -L "$guard" ]; then
+            exit_with_error "Lock guard must not be a symlink: $guard"
+        fi
+        exec 9>> "$guard" || exit_with_error "Failed to open the lock guard: $guard"
+        flock -w 30 9 || exit_with_error "Another updater is still taking the lock: $LOCKDIR"
+    fi
+    take_lock
+    exec 9>&-
+}
+
+take_lock() {
     local current_uid
     current_uid="${EUID:-$(id -u)}"
 

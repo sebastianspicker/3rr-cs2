@@ -12,7 +12,8 @@ interface RconInitializationDependencies {
   store: RconServerStore;
   hasConnection(serverId: string): boolean;
   rememberServer(server: ServerInfo): void;
-  connect(serverId: string, server: ServerInfo): Promise<boolean>;
+  /** Resolves to null once connected, otherwise to the reason. */
+  connect(serverId: string): Promise<string | null>;
   concurrency: number;
 }
 
@@ -29,14 +30,11 @@ async function initializeServer(
   if (hasConnection(serverId)) return { state: 'skipped' };
 
   try {
-    if (await connect(serverId, server)) return { state: 'connected' };
+    const message = await connect(serverId);
+    if (message === null) return { state: 'connected' };
     return {
       state: 'failed',
-      error: {
-        server_id: serverId,
-        serverIP: server.serverIP,
-        message: 'RCON initialization failed',
-      },
+      error: { server_id: serverId, serverIP: server.serverIP, message },
     };
   } catch (error) {
     return {

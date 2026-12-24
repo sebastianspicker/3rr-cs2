@@ -20,40 +20,32 @@ class RconSecretDecryptError extends Error {
   }
 }
 
-const throwInvalidKey = (): never => {
+/** Node's base64 decoder skips other characters, so any long phrase would pass as a key. */
+const STRICT_BASE64_KEY = /^[A-Za-z0-9+/_-]{43}=?$/;
+
+const parseKey = (name: string, strict: boolean): Buffer | null => {
+  const raw = process.env[name]?.trim();
+  if (!raw) return null;
+  if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
+  const key = Buffer.from(raw, 'base64');
+  if (key.length === KEY_BYTES && (!strict || STRICT_BASE64_KEY.test(raw))) return key;
   throw new RconSecretDecryptError(
     'invalid_key',
-    'RCON_SECRET_KEY must be 32 bytes (hex-64 or base64-encoded)'
+    `${name} must be 32 bytes (hex-64 or base64-encoded)`
   );
-};
-
-const parseKey = (raw: string | undefined): Buffer | null => {
-  if (!raw || typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
-    return Buffer.from(trimmed, 'hex');
-  }
-
-  try {
-    const key = Buffer.from(trimmed, 'base64');
-    if (key.length === KEY_BYTES) return key;
-  } catch {
-    return throwInvalidKey();
-  }
-
-  return throwInvalidKey();
 };
 
 let cachedKey: Buffer | null | undefined;
 
 const getRconSecretKey = (): Buffer | null => {
   if (cachedKey === undefined) {
-    cachedKey = parseKey(process.env.RCON_SECRET_KEY);
+    cachedKey = parseKey('RCON_SECRET_KEY', true);
   }
   return cachedKey;
 };
+
+/** Key to rotate away from. Earlier versions accepted loose base64, so this one still may be. */
+const getPreviousRconSecretKey = (): Buffer | null => parseKey('RCON_SECRET_KEY_PREVIOUS', false);
 
 const hasRconSecretKey = (): boolean => {
   return getRconSecretKey() !== null;
@@ -95,11 +87,13 @@ const parseHexSegment = (
   return Buffer.from(value, 'hex');
 };
 
-const decryptRconSecret = (storedValue: string | null | undefined): string => {
+const decryptRconSecret = (
+  storedValue: string | null | undefined,
+  key: Buffer | null = getRconSecretKey()
+): string => {
   if (typeof storedValue !== 'string') return '';
   if (!isEncryptedRconSecret(storedValue)) return storedValue;
 
-  const key = getRconSecretKey();
   if (!key) {
     throw new RconSecretDecryptError(
       'missing_key',
@@ -141,6 +135,7 @@ export const RCON_CREDENTIAL_STORAGE_ERROR =
 export {
   decryptRconSecret,
   encryptRconSecret,
+  getPreviousRconSecretKey,
   hasRconSecretKey,
   isEncryptedRconSecret,
   RconSecretDecryptError,

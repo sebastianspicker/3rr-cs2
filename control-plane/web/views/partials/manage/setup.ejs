@@ -8,16 +8,16 @@
       <legend class="visually-hidden">Session setup</legend>
       <div class="session-setup-grid">
         <div class="session-fields">
-          <div id="gameTypeBtns" class="mb-3">
-            <label class="form-label" id="game-type-label" for="gameTypeValue">Game type</label>
+          <div class="mb-3">
+            <label class="form-label" for="gameTypeValue">Game type</label>
             <select id="gameTypeValue" name="game_type" class="form-select" required>
               <% gameTypes.forEach(type => { %>
-                <option value="<%= type %>" data-game-type="<%= type %>" <%= type === requestedGameType ? 'selected' : '' %>><%= type.charAt(0).toUpperCase() + type.slice(1) %></option>
+                <option value="<%= type %>" <%= type === requestedGameType ? 'selected' : '' %>><%= type.charAt(0).toUpperCase() + type.slice(1) %></option>
               <% }) %>
             </select>
           </div>
-          <div id="gameModeBtns" class="mb-3">
-            <label class="form-label" id="game-mode-label" for="gameModeValue">Mode</label>
+          <div class="mb-3">
+            <label class="form-label" for="gameModeValue">Mode</label>
             <select id="gameModeValue" name="game_mode" class="form-select" data-requested-mode="<%= requestedGameMode %>" required disabled><option value="">Loading modes…</option></select>
           </div>
           <div class="mb-3">
@@ -40,14 +40,13 @@
         </aside>
       </div>
     </fieldset>
-    <div class="session-warning" role="note"><span aria-hidden="true">⚠</span><div><strong id="setup-player-warning">Player count not observed</strong><p>Changing the map interrupts play.</p></div></div>
-    <div class="session-actions"><a href="/servers" class="btn btn-secondary">Back</a><div><button id="send-setup-commands" type="submit" class="btn btn-primary" disabled>Send setup to <%= hostname && hostname !== '–' ? hostname : host + ':' + port %></button><p class="small text-muted">Sends setup commands. Live state is checked next.</p></div></div>
+    <div class="session-warning" role="note"><div><strong id="setup-player-warning">Player count not observed</strong><p>Changing the map interrupts play.</p></div></div>
+    <div class="session-actions"><a href="/servers" class="btn btn-secondary">Back</a><div><button id="send-setup-commands" type="submit" class="btn btn-primary" disabled>Send setup to <%= host %>:<%= port %></button><p class="small text-muted">Sends setup commands. Live state is checked next.</p></div></div>
   </form>
 </section>
 <%- include('session-result') %>
 <details class="inline-advanced setup-advanced session-advanced" id="advanced-setup">
   <summary>Workshop and advanced setup</summary>
-  <button id="restart_game" type="button" class="btn btn-danger-outline setup-destructive">Restart round</button>
               <div class="mb-3">
                 <label for="workshopUrl" class="form-label">Workshop map URL</label>
                 <div class="input-row">
@@ -59,15 +58,16 @@
               </div>
               <div class="mb-3 workshop-favorites">
                 <div class="panel-subheader">
-                  <span class="section-label">Workshop favorites</span>
+                  <h3 class="section-label">Workshop favorites</h3>
                   <button type="button" id="refreshWorkshopFavorites" class="btn btn-ghost btn-sm">Refresh</button>
                 </div>
                 <div class="input-row">
                   <input type="text" id="favoriteWorkshopName" class="form-control" placeholder="Favorite name" maxlength="80" aria-label="Workshop favorite name">
                   <input type="text" id="favoriteWorkshopId" class="form-control" placeholder="Workshop ID" maxlength="20" inputmode="numeric" aria-label="Workshop favorite ID">
                   <button type="button" id="addWorkshopFavorite" class="btn btn-secondary">Save</button>
+                  <button type="button" id="cancelWorkshopFavorite" class="btn btn-ghost" hidden>Cancel</button>
                 </div>
-                <div id="workshopFavoritesList" class="compact-list" aria-live="polite">
+                <div id="workshopFavoritesList" class="compact-list">
                   <p class="empty-state">No favorites loaded.</p>
                 </div>
               </div>
@@ -90,6 +90,11 @@
                   </select>
                   <button type="button" id="setMapGroupBtn" class="btn btn-secondary">Set</button>
                 </div>
-                <small class="text-muted">Sets <code>mp_mapgroupname</code> for map cycling</small>
+                <small class="text-muted">Sends <code>mp_mapgroupname</code>. Not confirmed to work on a CS2 server.</small>
+              </div>
+              <div class="mb-3">
+                <h3 class="section-label">Restart</h3>
+                <button id="restart_game" type="button" class="btn btn-danger">Restart game</button>
+                <small class="text-muted">Resets scores and rounds.</small>
               </div>
 </details>

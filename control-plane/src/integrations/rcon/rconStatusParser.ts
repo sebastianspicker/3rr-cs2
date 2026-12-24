@@ -1,5 +1,5 @@
 /** Parses status output defensively because server plugins vary its formatting. */
-import { cleanRconField } from './rconParserDisplay';
+import { cleanRconField, rconLines } from './rconParserDisplay';
 
 export interface ParsedStatus {
   map: string | null;
@@ -8,31 +8,31 @@ export interface ParsedStatus {
   maxPlayers: number | null;
 }
 
-function parseMap(text: string): string | null {
-  const mapMatch = text.match(/^\s*map\s*:\s*([^\r\n]+)/im);
-  if (!mapMatch?.[1]) return null;
-  return cleanRconField(mapMatch[1]).split(/\s+/)[0] || null;
+function parseMap(lines: string[]): string | null {
+  let spawnGroupMap: string | undefined;
+  for (const line of lines) {
+    const mapLine = /^map[ \t]{0,32}:[ \t]{0,32}(\S+)/i.exec(line);
+    if (mapLine?.[1]) return cleanRconField(mapLine[1]) || null;
+    // CS2 names the map only in its first spawn group:
+    // loaded spawngroup(  1)  : SV:  [1: de_dust2 | main lump | mapload]
+    spawnGroupMap ??= /^loaded spawngroup\( {0,8}1\).{0,32}\[1: ([^ |\]]{1,128})/i.exec(line)?.[1];
+  }
+  return spawnGroupMap ? cleanRconField(spawnGroupMap) || null : null;
 }
 
-function parsePlayerCounts(text: string): Omit<ParsedStatus, 'map'> {
-  const playerLine = text
-    .split(/\r?\n/)
-    .find((line) => line.trimStart().toLowerCase().startsWith('players'));
-  const players = playerLine?.match(/(\d+) humans?,\s*(\d+) bots?/i);
-  if (!players?.[1] || !players[2]) return { humans: null, bots: null, maxPlayers: null };
-  const maximumMatch = playerLine?.match(/\((\d+) max\)/i);
-  const maximumValue = maximumMatch?.at(1);
-  const maximum = typeof maximumValue === 'string' ? Number.parseInt(maximumValue, 10) : 0;
+function parsePlayerCounts(lines: string[]): Omit<ParsedStatus, 'map'> {
+  const playerLine = lines.find((line) => line.toLowerCase().startsWith('players')) ?? '';
+  const players = /\b(\d{1,5}) humans?, {0,8}(\d{1,5}) bots?/i.exec(playerLine);
+  if (!players) return { humans: null, bots: null, maxPlayers: null };
+  const maximum = Number(/\((\d{1,5}) max\)/i.exec(playerLine)?.[1] ?? 0);
   return {
-    humans: Number.parseInt(players[1], 10),
-    bots: Number.parseInt(players[2], 10),
+    humans: Number(players[1]),
+    bots: Number(players[2]),
     maxPlayers: maximum > 0 ? maximum : null,
   };
 }
 
 export function parseStatusResponse(text: string): ParsedStatus {
-  if (typeof text !== 'string' || !text.trim()) {
-    return { map: null, humans: null, bots: null, maxPlayers: null };
-  }
-  return { map: parseMap(text), ...parsePlayerCounts(text) };
+  const lines = rconLines(text);
+  return { map: parseMap(lines), ...parsePlayerCounts(lines) };
 }

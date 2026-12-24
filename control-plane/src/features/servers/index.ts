@@ -20,7 +20,7 @@ export function createServersRouter(
   const router = express.Router();
   const access = createServerAccess(db);
   router.use(createServerAddRouter(db, rcon, isAuthenticated, access, redisClient));
-  router.use(createServerViewRoutes(db, rcon, isAuthenticated, access));
+  router.use(createServerViewRoutes(db, rcon, isAuthenticated));
   router.use(createServerStatusRoutes(db, rcon, isAuthenticated));
   router.use(createServerLifecycleRoutes(db, rcon, isAuthenticated, access));
   router.use(createServerCatalogRoutes(isAuthenticated));

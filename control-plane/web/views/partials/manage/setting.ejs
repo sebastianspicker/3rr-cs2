@@ -1,0 +1,9 @@
+<%# One setting: its name on the left, the values that can be sent on the right. Default: on and off. %>
+<div class="setting" role="group" aria-labelledby="setting-<%= key %>">
+  <span class="setting-name" id="setting-<%= key %>"><%= name %></span>
+  <span class="segmented">
+    <% (locals.options || [[1, 'On'], [0, 'Off']]).forEach(function (option) { %>
+      <button type="button" class="btn btn-secondary btn-sm" data-setting="<%= key %>" data-value="<%= option[0] %>" aria-pressed="false"><%= option[1] %></button>
+    <% }) %>
+  </span>
+</div>

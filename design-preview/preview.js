@@ -93,7 +93,7 @@ function renderServers() {
   byId("serverList").innerHTML = list
     .map(
       (s) =>
-        `<div class="server-card server-choice-row${selected?.id === s.id ? " is-selected" : ""}" role="row"><div class="card-header server-choice" role="cell"><input type="radio" name="server-choice" id="server-choice-${escapeHtml(s.id)}" value="${escapeHtml(s.id)}" ${selected?.id === s.id ? "checked" : ""}><label class="server-choice-label" for="server-choice-${escapeHtml(s.id)}"><span class="card-title">${escapeHtml(s.name)}</span><span class="server-choice-fallback">CS2 · ${escapeHtml(s.map)}</span></label></div><span class="mono server-choice-endpoint" role="cell">${escapeHtml(s.host)}</span><span class="server-choice-status" role="cell"><span class="badge badge-${s.state}">${s.state === "connected" ? "Connected" : s.state === "unknown" ? "Not observed" : "Disconnected"}</span></span><span class="server-choice-time" role="cell">${s.state === "connected" ? "Just now" : "Not observed"}</span></div>`,
+        `<div class="server-card server-choice-row${selected?.id === s.id ? " is-selected" : ""}" role="row"><div class="card-header server-choice" role="cell"><input type="radio" name="server-choice" id="server-choice-${escapeHtml(s.id)}" value="${escapeHtml(s.id)}" ${selected?.id === s.id ? "checked" : ""}><label class="server-choice-label" for="server-choice-${escapeHtml(s.id)}"><span class="card-title">${escapeHtml(s.name)}</span><span class="server-choice-fallback">CS2 · ${escapeHtml(s.map)}</span></label></div><span class="server-address-cell server-choice-endpoint" role="cell">${escapeHtml(s.host)}</span><span class="server-status-cell server-choice-status" role="cell"><span class="badge badge-${s.state}">${s.state === "connected" ? "Connected" : s.state === "unknown" ? "Not observed" : "Disconnected"}</span></span><span class="server-choice-time" role="cell"><span class="server-choice-time-value">${s.state === "connected" ? "Just now" : "Not observed"}</span></span></div>`,
     )
     .join("");
   byId("serverList").setAttribute("aria-busy", "false");
@@ -103,13 +103,19 @@ function renderServers() {
     `${list.length} of ${servers.length} servers · simulated observations`,
   );
 }
+// Like the panel, the demo never shows a number that no server reported.
+const playerText = (server) =>
+  server.state === "connected"
+    ? `${server.players} players`
+    : "Unknown players";
 function selectServer(id) {
   selected = servers.find((s) => s.id === Number(id));
   request = null;
   observed = false;
   text("selected-server-name", selected.name);
+  text("selected-server-endpoint", selected.host);
   text("selected-server-map", selected.map);
-  text("selected-server-players", `${selected.players} players`);
+  text("selected-server-players", playerText(selected));
   text(
     "selected-server-observed",
     selected.state === "connected" ? "Just now (simulated)" : "Not observed",
@@ -117,7 +123,16 @@ function selectServer(id) {
   ["selected-server", "selected-server-actions"].forEach((id) =>
     show(id, true),
   );
-  show("selected-server-warning", selected.players > 0);
+  show(
+    "selected-server-warning",
+    selected.state !== "connected" || selected.players > 0,
+  );
+  show("setup-status", false);
+  text("truth-requested-time", "—");
+  text("truth-requested-detail", "Nothing requested yet");
+  text("session-observation-label", "Observed");
+  for (const button of document.querySelectorAll("[data-setting]"))
+    button.setAttribute("aria-pressed", "false");
   removedPlayers = new Set();
   renderServers();
   // The rail stays clickable while a filter hides this server's card.
@@ -164,8 +179,20 @@ function observeHeader() {
         : "Disconnected",
   );
   byId("manage-status-badge").className = `badge badge-${selected.state}`;
-  byId("manage-status-dot").className =
-    `status-dot ${selected.state === "connected" ? "online" : selected.state === "unknown" ? "unknown" : "offline"}`;
+  const connected = selected.state === "connected";
+  text(
+    "manage-alert-text",
+    "RCON is not connected, so commands will fail. Use Reconnect to try again.",
+  );
+  show("manage-alert", !connected);
+  const unknown = "Unknown";
+  text("live-status-updated", "Simulated RCON observation");
+  text("live-status-state", byId("manage-status-badge").textContent);
+  text("live-hostname", connected ? selected.name : unknown);
+  text("live-map", selected.map);
+  text("live-players", connected ? selected.players : unknown);
+  text("live-bots", connected ? 0 : unknown);
+  text("live-max-players", connected ? 12 : unknown);
   text(
     "setup-player-warning",
     selected.state === "connected"
@@ -175,7 +202,7 @@ function observeHeader() {
   text("truth-observed-time", "Demo");
   text(
     "truth-observed-detail",
-    `${selected.map} · ${selected.players} players (simulated)`,
+    `${selected.map} · ${playerText(selected)} (simulated)`,
   );
 }
 function prepare() {
@@ -278,6 +305,12 @@ byId("server_setup_form").addEventListener("submit", (event) => {
   request = requested();
   observed = false;
   busy = true;
+  text("truth-requested-time", new Date().toLocaleTimeString());
+  text(
+    "truth-requested-detail",
+    `${request.game_type} / ${request.game_mode} / ${request.selectedMap}`,
+  );
+  text("session-observation-label", "Previous observation");
   byId("session-result-heading").classList.remove("session-map-matched");
   byId("session-check-map").className = "btn btn-primary";
   text("session-check-map", "Check live map");
@@ -323,6 +356,7 @@ byId("session-check-map").addEventListener("click", () => {
     byId("session-result-heading").classList.add("session-map-matched");
     busy = false;
     observeHeader();
+    text("session-observation-label", "Observed");
     text("session-result-heading", "Requested map observed");
     text(
       "session-result-description",
@@ -344,9 +378,13 @@ byId("session-check-map").addEventListener("click", () => {
     byId("session-result-heading").focus();
   }, 400);
 });
-byId("session-edit-setup").onclick = showSetup;
-byId("session-step-setup").onclick = showSetup;
-byId("session-return").onclick = showSetup;
+function returnToSetup(focusId) {
+  showSetup();
+  byId(focusId).focus();
+}
+byId("session-edit-setup").onclick = () => returnToSetup("requested-setup-heading");
+byId("session-step-setup").onclick = () => returnToSetup("requested-setup-heading");
+byId("session-return").onclick = () => returnToSetup("manage-title");
 byId("session-step-result").onclick = () => {
   if (request && !busy) showResult();
 };
@@ -399,17 +437,19 @@ function renderPlayers() {
     ? list
         .map(
           (name, index) =>
-            `<div class="player-row" role="row"><strong role="cell">${escapeHtml(name)}</strong><span class="mono" role="cell">Demo player ${index + 1}</span><span role="cell"><button class="btn btn-secondary btn-sm" data-kick="${escapeHtml(name)}">Kick ${escapeHtml(name)}</button></span></div>`,
+            `<div class="player-row" role="row"><div class="player-name" role="cell"><span class="player-id">#${index + 1}</span> ${escapeHtml(name)}</div><div class="player-meta" role="cell">Demo player</div><div class="row-actions" role="cell"><button type="button" class="btn btn-danger btn-sm" data-kick="${escapeHtml(name)}" aria-label="Kick ${escapeHtml(name)}">Kick</button></div></div>`,
         )
         .join("")
-    : '<p class="empty-state">No players match this view.</p>';
+    : `<div class="player-row" role="row"><div class="empty-state" role="cell">${selected?.state === "connected" ? "No players match this view." : "The player list is unknown."}</div></div>`;
   text(
     "players-updated",
     "Simulated player observation · Refresh restores the fixture",
   );
   text(
     "manage-tab-player-count",
-    Math.max(0, (selected?.players || 0) - removedPlayers.size),
+    selected?.state === "connected"
+      ? Math.max(0, selected.players - removedPlayers.size)
+      : "",
   );
 }
 byId("playerSearch").oninput = renderPlayers;
@@ -422,6 +462,7 @@ byId("playersList").onclick = (event) => {
   if (name) {
     removedPlayers.add(name);
     renderPlayers();
+    byId("refresh_players").focus();
     notice(`${name} removed from the simulated list.`);
   }
 };
@@ -439,7 +480,6 @@ function command(value) {
     "rconResultText",
     `> ${value}\n${answer}\n\nLocal demo response; no RCON command was sent.`,
   );
-  document.querySelector(".console-empty").hidden = true;
   history.push(value);
   historyIndex = history.length;
   byId("rconHistoryList").innerHTML = history
@@ -468,23 +508,45 @@ byId("rconInput").onkeydown = (event) => {
 };
 byId("rconClearBtn").onclick = () => {
   text("rconResultText", "");
-  document.querySelector(".console-empty").hidden = false;
 };
 byId("rconHistoryClearBtn").onclick = () => {
   history.length = 0;
-  text("rconHistoryList", "No sent RCON commands yet.");
+  byId("rconHistoryList").innerHTML =
+    '<p class="empty-state">No sent RCON commands yet.</p>';
 };
 byId("rconSuggestRefreshBtn").onclick = () => {
   byId("rconInput").value = "status";
   byId("rconInput").focus();
 };
-byId("say_input_btn").onclick = () => {
-  command(`say ${byId("say_input").value}`);
+function say() {
+  const message = byId("say_input").value.trim();
+  if (message) command(`say ${message}`);
   byId("say_input").value = "";
+}
+byId("say_input_btn").onclick = say;
+byId("say_input").onkeydown = (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  say();
 };
+for (const button of document.querySelectorAll("[data-setting]"))
+  button.onclick = () => {
+    const { setting } = button.dataset;
+    for (const other of document.querySelectorAll(
+      `[data-setting="${setting}"]`,
+    ))
+      other.setAttribute("aria-pressed", String(other === button));
+    notice(
+      `${byId(`setting-${setting}`).textContent}: ${button.textContent.trim()} sent in the simulation.`,
+    );
+  };
 function account(open) {
   show("account-navigation", open);
   byId("nav-toggle-btn").setAttribute("aria-expanded", String(open));
+  byId("nav-toggle-btn").setAttribute(
+    "aria-label",
+    open ? "Close account navigation" : "Open account navigation",
+  );
 }
 byId("nav-toggle-btn").onclick = () => account(byId("account-navigation").hidden);
 byId("theme-toggle").onclick = () => {

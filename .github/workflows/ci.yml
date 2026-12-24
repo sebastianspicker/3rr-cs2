@@ -1,6 +1,8 @@
 # The repository verifier is the single CI entry point for all three modules,
 # split into parallel jobs by section (see `scripts/verify.sh --help`). The
-# final `verify` job aggregates their results and is the required status check.
+# jobs run for Dependabot's pull requests and when a maintainer dispatches them. The
+# final `verify` job, meant as the required status check, always runs: GitHub counts a
+# skipped check as passed, so it fails when the others did not run.
 name: CI
 
 on:
@@ -19,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -35,19 +37,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Read the Node version that ships
+        id: node
+        run: |
+          version="$(sed -nE 's/^FROM node:([0-9.]+)-.*/\1/p' control-plane/Dockerfile | sort -u)"
+          echo "version=${version:?}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.12.0
+          node-version: ${{ steps.node.outputs.version }}
           cache: npm
           cache-dependency-path: control-plane/package-lock.json
-
-      - name: Install dependencies
-        working-directory: control-plane
-        run: npm ci
 
       - name: Verify repository
         run: ./scripts/verify.sh --only control-plane
@@ -58,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -74,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -90,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -108,7 +112,7 @@ jobs:
       - docker
       - host-updater
       - bootstrap
-    if: always() && (github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'dependabot[bot]')
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -119,6 +123,6 @@ jobs:
             [ "${{ needs.docker.result }}" != "success" ] ||
             [ "${{ needs.host-updater.result }}" != "success" ] ||
             [ "${{ needs.bootstrap.result }}" != "success" ]; then
-            echo "One or more verification jobs did not succeed." >&2
+            echo "The verification jobs did not all run and succeed. For a pull request that is not from Dependabot, a maintainer dispatches CI on its branch." >&2
             exit 1
           fi

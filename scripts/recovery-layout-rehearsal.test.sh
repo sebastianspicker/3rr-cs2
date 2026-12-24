@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Rehearses the documented CS2 recovery set entirely in disposable directories.
+# Runs the backup and restore commands of docs/recovery.md, as written there, on a temporary
+# SQLite database whose last change is still in its write-ahead log.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
-CAPABILITIES="${ROOT}/server-bootstrap/capabilities.json"
-CFG_SOURCE="${ROOT}/server-bootstrap/assets/cfg"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+GUIDE="${ROOT}/docs/recovery.md"
 WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/3rr-recovery.XXXXXX")"
 
 cleanup() {
@@ -14,107 +13,83 @@ cleanup() {
 trap cleanup EXIT
 
 fail() {
-  printf 'Recovery layout rehearsal failed: %s\n' "$*" >&2
+  printf 'Recovery rehearsal failed: %s\n' "$*" >&2
   exit 1
 }
 
+# Prints the first command block after the text $1.
+documented_block() {
+  awk -v start="$1" '
+    index($0, start) { found = 1 }
+    found && /^```$/ && inside { exit }
+    inside { print }
+    found && /^```bash$/ { inside = 1 }
+  ' "${GUIDE}"
+}
+
 file_mode() {
-  if stat -c '%a' "$1" >/dev/null 2>&1; then
-    stat -c '%a' "$1"
-  else
-    stat -f '%Lp' "$1"
-  fi
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
 }
 
-file_checksum() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
-  else
-    shasum -a 256 "$1" | awk '{print $1}'
-  fi
-}
+# The guide uses sudo; everything here belongs to the current user.
+mkdir "${WORKSPACE}/bin"
+printf '#!/bin/sh\nexec "$@"\n' >"${WORKSPACE}/bin/sudo"
+if ! command -v sha256sum >/dev/null 2>&1; then
+  printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' >"${WORKSPACE}/bin/sha256sum"
+fi
+chmod 0700 "${WORKSPACE}"/bin/*
+export PATH="${WORKSPACE}/bin:${PATH}"
 
-write_manifest() {
-  local base output relative
-  base="$1"
-  output="$2"
-  : >"${output}"
-  while IFS= read -r relative; do
-    printf '%s  %s\n' "$(file_checksum "${base}/${relative}")" "${relative}" >>"${output}"
-  done < <(cd "${base}" && find . -type f ! -name SHA256SUMS -print | LC_ALL=C sort | sed 's#^./##')
-}
+prepare="$(documented_block '**Create a fresh backup folder.**')"
+backup="$(documented_block '## Back up the database')"
+restore="$(documented_block '## Restore the database in a separate location')"
+[[ "${prepare}" == *RECOVERY_ID=* && "${backup}" == *sha256sum* && "${restore}" == *RESTORE_DB_DIR=* ]] \
+  || fail "the command blocks in ${GUIDE} were not found"
 
-verify_manifest() {
-  local base manifest expected relative actual
-  base="$1"
-  manifest="$2"
-  while read -r expected relative; do
-    [[ -n "${expected}" && -n "${relative}" ]] || fail "malformed checksum manifest"
-    actual="$(file_checksum "${base}/${relative}")"
-    [[ "${actual}" == "${expected}" ]] || fail "checksum mismatch for ${relative}"
-  done <"${manifest}"
-}
-
-SOURCE="${WORKSPACE}/source"
-BACKUP="${WORKSPACE}/backup"
-RESTORE="${WORKSPACE}/restore"
-mkdir -p \
-  "${SOURCE}/cs2-volume/steamapps" \
-  "${SOURCE}/bootstrap-private" \
-  "${SOURCE}/private-cfg" \
-  "${SOURCE}/plugins" \
-  "${SOURCE}/metadata"
-
-cat >"${SOURCE}/cs2-volume/steamapps/appmanifest_730.acf" <<'EOF'
-"AppState"
+# A process that ends without closing the database leaves the last row in the -wal file.
+mkdir "${WORKSPACE}/live" "${WORKSPACE}/backups" "${WORKSPACE}/restores"
+export DB_PATH_ON_HOST="${WORKSPACE}/live/3rr.db"
 {
-  "appid" "730"
-  "buildid" "123456789"
-}
+  python3 -I - "${DB_PATH_ON_HOST}" <<'EOF' || true
+import os, signal, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("PRAGMA journal_mode = WAL")
+db.execute("CREATE TABLE servers (name TEXT)")
+db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+db.execute("INSERT INTO servers VALUES ('only in the log')")
+os.kill(os.getpid(), signal.SIGKILL)
 EOF
-printf '{"operator":{"groups":["superadmin"]}}\n' >"${SOURCE}/bootstrap-private/admins.json"
-printf '{"superadmin":{"flags":["@css/root"]}}\n' >"${SOURCE}/bootstrap-private/admin_groups.json"
-printf 'rcon_password "disposable-rehearsal-value"\n' >"${SOURCE}/private-cfg/3rr-secrets.cfg"
-printf 'metamod=2.0.0-rehearsal\ncounterstrikesharp=1.0.0-rehearsal\nmatchzy=0.0.0-rehearsal\nrandom-rounds=0.0.0-rehearsal\nroll-the-dice=0.0.0-rehearsal\n' \
-  >"${SOURCE}/metadata/plugin-versions.txt"
-printf '123456789\n' >"${SOURCE}/metadata/cs2-buildid.txt"
+} 2>/dev/null
+[[ -s "${DB_PATH_ON_HOST}-wal" ]] || fail "the test database has no write-ahead log"
 
-for plugin in metamod counterstrikesharp matchzy random-rounds roll-the-dice; do
-  mkdir -p "${SOURCE}/plugins/${plugin}"
-  printf '%s\n' "${plugin}-disposable-payload" >"${SOURCE}/plugins/${plugin}/payload.txt"
-done
-cp -R "${CFG_SOURCE}" "${SOURCE}/repository-cfg"
-cp "${CAPABILITIES}" "${SOURCE}/metadata/capabilities.json"
-chmod 0700 "${SOURCE}/bootstrap-private" "${SOURCE}/private-cfg"
-chmod 0600 "${SOURCE}/bootstrap-private"/*.json "${SOURCE}/private-cfg/3rr-secrets.cfg"
+export BACKUP_ROOT="${WORKSPACE}/backups" RESTORE_ROOT="${WORKSPACE}/restores"
+eval "${prepare}"
+(eval "${backup}") >/dev/null || fail "the documented backup commands failed"
+eval "${restore}" >/dev/null || fail "the documented restore commands failed"
 
-write_manifest "${SOURCE}" "${WORKSPACE}/source-before.SHA256SUMS"
-mkdir -p "${BACKUP}"
-cp -R "${SOURCE}/." "${BACKUP}/"
-write_manifest "${BACKUP}" "${BACKUP}/SHA256SUMS"
-chmod 0600 "${BACKUP}/SHA256SUMS"
-verify_manifest "${BACKUP}" "${BACKUP}/SHA256SUMS"
+[[ "$(file_mode "${BACKUP_DIR}")" == 700 ]] || fail "the backup folder is not private"
+[[ "$(file_mode "${BACKUP_DIR}/control-plane/3rr.db")" == 600 ]] || fail "the backup is not private"
+[[ "$(file_mode "${RESTORE_DB_DIR}/3rr.db")" == 600 ]] || fail "the restored database is not private"
+restored="$(
+  python3 -I - "${RESTORE_DB_DIR}/3rr.db" <<'EOF'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+print(db.execute("PRAGMA integrity_check").fetchone()[0])
+print(db.execute("SELECT name FROM servers").fetchone()[0])
+EOF
+)"
+[[ "${restored}" == $'ok\nonly in the log' ]] || fail "the restored database lost the last change"
 
-mkdir -p "${RESTORE}"
-chmod 0700 "${RESTORE}"
-cp -R "${BACKUP}/." "${RESTORE}/"
-rm "${RESTORE}/SHA256SUMS"
-verify_manifest "${RESTORE}" "${BACKUP}/SHA256SUMS"
+# A copy that leaves a file out must not pass as a backup.
+cat >"${WORKSPACE}/bin/install" <<'EOF'
+#!/bin/sh
+for last; do :; done
+case "$last" in *-wal) exit 0 ;; esac
+exec /usr/bin/install "$@"
+EOF
+chmod 0700 "${WORKSPACE}/bin/install"
+BACKUP_DIR="${WORKSPACE}/backups/incomplete"
+mkdir "${BACKUP_DIR}"
+if (eval "${backup}") >/dev/null 2>&1; then fail "an incomplete backup passed its check"; fi
 
-restored_buildid="$(awk -F'"' '$2 == "buildid" && $4 != "" { print $4; exit }' "${RESTORE}/cs2-volume/steamapps/appmanifest_730.acf")"
-[[ "${restored_buildid}" == "123456789" ]] || fail "restored CS2 build ID differs"
-[[ "$(file_mode "${RESTORE}/bootstrap-private/admins.json")" == "600" ]] || fail "restored admins.json is not mode 0600"
-[[ "$(file_mode "${RESTORE}/bootstrap-private/admin_groups.json")" == "600" ]] || fail "restored admin_groups.json is not mode 0600"
-[[ "$(file_mode "${RESTORE}/private-cfg/3rr-secrets.cfg")" == "600" ]] || fail "restored private CFG is not mode 0600"
-diff -qr "${CFG_SOURCE}" "${RESTORE}/repository-cfg" >/dev/null || fail "repository CFG bundle differs"
-cmp -s "${CAPABILITIES}" "${RESTORE}/metadata/capabilities.json" || fail "capability manifest differs"
-
-while IFS= read -r plugin; do
-  grep -Eq "^${plugin}=[^[:space:]]+$" "${RESTORE}/metadata/plugin-versions.txt" || fail "missing recorded version for ${plugin}"
-  [[ -f "${RESTORE}/plugins/${plugin}/payload.txt" ]] || fail "missing restored plugin payload for ${plugin}"
-done < <(jq -r '.requiredPluginIds[]' "${CAPABILITIES}")
-
-write_manifest "${SOURCE}" "${WORKSPACE}/source-after.SHA256SUMS"
-cmp -s "${WORKSPACE}/source-before.SHA256SUMS" "${WORKSPACE}/source-after.SHA256SUMS" || fail "source recovery set changed during rehearsal"
-
-printf 'Disposable CS2 recovery layout rehearsal passed.\n'
+printf 'Documented database backup and restore passed.\n'

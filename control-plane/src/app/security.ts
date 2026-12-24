@@ -5,8 +5,11 @@ import session from 'express-session';
 import { RedisStore } from 'connect-redis';
 import logger from '../infrastructure/logging';
 import type { RedisClient } from '../infrastructure/redis';
+import { loginPageLimiter } from './rateLimits';
+import { LONGEST_SIGN_IN_MS, positiveIntegerSetting } from './settings';
 
 const DEFAULT_SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const LOGIN_PAGE_SESSION_MAX_AGE_MS = 60 * 60 * 1000;
 const weakSessionSecretValues = new Set([
   'change-me',
   'changeme',
@@ -58,54 +61,54 @@ function validateProductionSessionSecret(secret: string, nodeEnv: string): void 
 }
 
 function configureTrustProxy(app: Express): void {
-  const raw = process.env.TRUST_PROXY;
+  const raw = process.env.TRUST_PROXY?.trim();
   if (!raw) return;
-  if (raw === 'true') {
-    app.set('trust proxy', 1);
-    return;
+  let setting: boolean | number | string = raw;
+  if (raw === 'true') setting = 1;
+  else if (raw === 'false') setting = false;
+  // Only a plain number is a hop count: `10.0.0.0/8` is a network, not ten proxies.
+  else if (/^\d+$/.test(raw)) setting = Number(raw) || false;
+  try {
+    app.set('trust proxy', setting);
+  } catch (cause) {
+    throw new Error(
+      'TRUST_PROXY must be true, false, a hop count, or a comma-separated list of addresses or networks',
+      { cause }
+    );
   }
-  if (raw === 'false') {
-    app.set('trust proxy', false);
-    return;
-  }
-  const numericValue = parseInt(raw, 10);
-  app.set('trust proxy', Number.isInteger(numericValue) && numericValue >= 1 ? numericValue : raw);
 }
 
+const SAME_SITE_VALUES = ['strict', 'lax', 'none'] as const;
+
 function resolveCookieSettings(app: Express, nodeEnv: string) {
-  const sameSiteRaw = (process.env.SESSION_COOKIE_SAMESITE ?? 'strict').toLowerCase();
-  let sameSite: 'strict' | 'lax' | 'none' = (['strict', 'lax', 'none'] as const).includes(
-    sameSiteRaw as 'strict' | 'lax' | 'none'
-  )
-    ? (sameSiteRaw as 'strict' | 'lax' | 'none')
-    : 'lax';
-  const secure =
-    process.env.SESSION_COOKIE_SECURE === 'true' ||
-    (nodeEnv === 'production' && process.env.SESSION_COOKIE_SECURE !== 'false');
+  const sameSiteRaw = process.env.SESSION_COOKIE_SAMESITE?.trim().toLowerCase() || 'strict';
+  let sameSite = SAME_SITE_VALUES.find((value) => value === sameSiteRaw);
+  if (!sameSite) throw new Error('SESSION_COOKIE_SAMESITE must be strict, lax, or none');
+  const secureRaw = process.env.SESSION_COOKIE_SECURE?.trim() || String(nodeEnv === 'production');
+  if (secureRaw !== 'true' && secureRaw !== 'false') {
+    throw new Error('SESSION_COOKIE_SECURE must be true or false');
+  }
+  const secure = secureRaw === 'true';
   if (sameSite === 'none' && !secure) {
     sameSite = 'lax';
     logger.warn(
       '[security] SESSION_COOKIE_SAMESITE=none requires secure cookies; using "lax" instead.'
     );
   }
-  if (secure && nodeEnv === 'production' && app.get('trust proxy') !== 1) {
+  if (secure && nodeEnv === 'production' && !app.get('trust proxy')) {
     logger.warn(
-      '[session] Secure cookies are enabled. Set TRUST_PROXY=1 when running behind a reverse proxy.'
+      '[session] Secure cookies are enabled. Set TRUST_PROXY when running behind a reverse proxy, or sign-in fails.'
     );
   }
   return { sameSite, secure };
 }
 
-function resolveSessionMaxAge(): number {
-  const raw = process.env.SESSION_MAX_AGE_MS;
-  if (raw == null || raw === '') return DEFAULT_SESSION_MAX_AGE_MS;
-  const value = parseInt(raw, 10);
-  return Number.isFinite(value) && value > 0 ? value : DEFAULT_SESSION_MAX_AGE_MS;
-}
-
 function resolveSessionCookieName(): string {
-  const raw = process.env.SESSION_COOKIE_NAME ?? '3rr.sid';
-  return /^[A-Za-z0-9_.-]{1,128}$/.test(raw) ? raw : '3rr.sid';
+  const raw = process.env.SESSION_COOKIE_NAME || '3rr.sid';
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(raw)) {
+    throw new Error('SESSION_COOKIE_NAME may contain only letters, digits, "_", "." and "-"');
+  }
+  return raw;
 }
 
 function createSessionStore(nodeEnv: string, redisClient: RedisClient) {
@@ -118,7 +121,7 @@ function createSessionStore(nodeEnv: string, redisClient: RedisClient) {
   return undefined;
 }
 
-function createSecurityHeadersMiddleware(nodeEnv: string) {
+function createSecurityHeadersMiddleware(nodeEnv: string, secureCookies: boolean) {
   return (_req: Request, res: Response, next: NextFunction): void => {
     const nonce = crypto.randomBytes(16).toString('base64');
     res.locals.cspNonce = nonce;
@@ -132,7 +135,8 @@ function createSecurityHeadersMiddleware(nodeEnv: string) {
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      'upgrade-insecure-requests',
+      // Over plain HTTP this would send the browser to HTTPS addresses that do not exist.
+      ...(secureCookies ? ['upgrade-insecure-requests'] : []),
     ].join('; ');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -158,12 +162,12 @@ const csrfTokensEqual = (expected: unknown, supplied: unknown): boolean => {
   return crypto.timingSafeEqual(expectedBuf, suppliedBuf);
 };
 
-const CSRF_ALWAYS_PATHS = new Set(['/auth/login', '/auth/logout']);
-
 const shouldEnforceCsrf = (req: Request): boolean => {
   // Routing is case-insensitive and ignores a trailing slash, so compare the same way.
   const routePath = req.path.toLowerCase().replace(/\/+$/, '');
-  if (CSRF_ALWAYS_PATHS.has(routePath)) return true;
+  if (routePath === '/auth/login') return true;
+  // Without a signed-in user there is nothing to protect, and Sign out must not fail.
+  if (routePath === '/auth/logout') return Boolean(req.session?.user);
   return Boolean(req.session?.user) || Boolean(req.session?.csrfToken);
 };
 
@@ -173,6 +177,8 @@ function ensureCsrfToken(req: Request): void {
   const isLoginPage = req.method === 'GET' && req.path === '/';
   if (!req.session.csrfToken && (isLoginPage || req.session.user)) {
     req.session.csrfToken = crypto.randomBytes(32).toString('hex');
+    // Signing in replaces the session, so the login form's own session can be short.
+    if (!req.session.user) req.session.cookie.maxAge = LOGIN_PAGE_SESSION_MAX_AGE_MS;
   }
 }
 
@@ -203,6 +209,22 @@ function installCsrfMiddleware(app: Express): void {
   });
 }
 
+/**
+ * After a click on another website the browser withholds a strict cookie, and the login page
+ * would replace the one of a signed-in user. So no session starts here: the page asks for a
+ * click, and that request comes from the panel itself and carries the cookie.
+ */
+function askAfterForeignLink(req: Request, res: Response, next: NextFunction): void {
+  const followedLink =
+    req.method === 'GET' &&
+    req.get('sec-fetch-site') === 'cross-site' &&
+    req.get('sec-fetch-mode') === 'navigate' &&
+    !req.path.startsWith('/api/');
+  if (!followedLink) return next();
+  // One leading slash: "//host" would lead to another website.
+  res.render('foreign-link', { target: req.originalUrl.replace(/^[/\\]*/, '/') });
+}
+
 export function configureSecurity(
   app: Express,
   nodeEnv: string,
@@ -218,19 +240,30 @@ export function configureSecurity(
     httpOnly: true,
     sameSite: cookieSettings.sameSite,
     secure: cookieSettings.secure,
-    maxAge: resolveSessionMaxAge(),
+    maxAge:
+      positiveIntegerSetting('SESSION_MAX_AGE_MS', LONGEST_SIGN_IN_MS) ??
+      DEFAULT_SESSION_MAX_AGE_MS,
     path: '/',
   };
   app.set('sessionCookieName', sessionCookieName);
   app.set('sessionCookieConfig', sessionCookieConfig);
-  app.use(createSecurityHeadersMiddleware(nodeEnv));
-
+  app.use(createSecurityHeadersMiddleware(nodeEnv, cookieSettings.secure));
   app.use(
     express.static(path.join(packageRoot, 'web', 'generated'), {
       maxAge: 0,
       immutable: false,
     })
   );
+  app.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+  // The body comes before CSRF, because the sign-out form carries its token there.
+  const bodyLimit = '512kb';
+  app.use(express.json({ limit: bodyLimit }));
+  app.use(express.urlencoded({ extended: false, limit: bodyLimit, parameterLimit: 100 }));
+  app.use(loginPageLimiter(nodeEnv, redisClient));
+  if (cookieSettings.sameSite === 'strict') app.use(askAfterForeignLink);
   app.use(
     session({
       name: sessionCookieName,

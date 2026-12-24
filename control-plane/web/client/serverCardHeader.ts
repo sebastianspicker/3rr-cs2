@@ -2,11 +2,13 @@
 import { serverStatusClass, serverStatusLabel } from './serverStatus';
 import type { ServerListItem } from './serverTypes';
 
+export function serverEndpoint(server: ServerListItem): string {
+  return `${String(server.serverIP)}:${String(server.serverPort)}`;
+}
+
 export function serverDisplayName(server: ServerListItem): string {
   const hostname = String(server.hostname).trim();
-  return hostname && hostname !== '-' && hostname !== '–'
-    ? hostname
-    : `${String(server.serverIP)}:${String(server.serverPort)}`;
+  return hostname && hostname !== '-' && hostname !== '–' ? hostname : serverEndpoint(server);
 }
 
 export function createServerTitle(server: ServerListItem): HTMLElement {
@@ -27,7 +29,7 @@ export function createServerTitle(server: ServerListItem): HTMLElement {
   title.className = 'card-title';
   title.textContent = serverDisplayName(server);
   label.appendChild(title);
-  if (String(server.hostname).trim() === '-' || String(server.hostname).trim() === '–') {
+  if (!server.checking && title.textContent === serverEndpoint(server)) {
     const fallback = document.createElement('span');
     fallback.className = 'server-choice-fallback';
     fallback.textContent = 'Hostname unavailable';
@@ -42,10 +44,6 @@ export function createStatusIndicator(server: ServerListItem): HTMLElement {
   const status = document.createElement('div');
   status.className = 'server-status-cell server-choice-status';
   status.setAttribute('role', 'cell');
-  const statusDot = document.createElement('span');
-  const dotClass =
-    statusClass === 'connected' ? 'online' : statusClass === 'disconnected' ? 'offline' : 'unknown';
-  statusDot.className = `status-dot ${dotClass}`;
   const badge = document.createElement('span');
   const badgeClass =
     statusClass === 'connected'
@@ -55,7 +53,7 @@ export function createStatusIndicator(server: ServerListItem): HTMLElement {
         : 'badge-unknown';
   badge.className = `badge ${badgeClass}`;
   badge.textContent = serverStatusLabel(server);
-  status.append(statusDot, badge);
+  status.appendChild(badge);
   if (server.error) {
     const detail = document.createElement('span');
     detail.id = `server-${String(server.id)}-status-detail`;

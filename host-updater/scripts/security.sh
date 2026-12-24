@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-secret_regex='(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|-----BEGIN (RSA|DSA|EC|OPENSSH|PGP) PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,48}|sk_live_[0-9a-zA-Z]{24}|AIza[0-9A-Za-z_-]{35})'
+secret_regex='(AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|xox[baprs]-[A-Za-z0-9-]{10,48}|sk_live_[0-9a-zA-Z]{24}|AIza[0-9A-Za-z_-]{35})'
 secret_hits_file="$(mktemp "${TMPDIR:-/tmp}/cs2-secret-scan.XXXXXX")"
 cleanup() {
     # Remove scan output because it may contain the location of sensitive material.

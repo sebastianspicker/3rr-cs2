@@ -27,7 +27,7 @@
         <div class="alert alert-warning" role="status">Your session expired. Sign in again to continue.</div>
         <% } %>
         <div id="error-msg" class="alert alert-danger" role="alert" tabindex="-1" hidden></div>
-        <form id="login-form">
+        <form id="login-form" method="post" action="/auth/login">
           <div class="mb-3">
             <label for="username" class="form-label">Username</label>
             <input
@@ -37,6 +37,7 @@
               class="form-control"
               aria-describedby="error-msg"
               autocomplete="username"
+              autocapitalize="none"
               spellcheck="false"
               required
               maxlength="255"
@@ -64,81 +65,6 @@
   </main>
 
   <%- include('partials/footer') %>
-  <script nonce="<%= cspNonce %>">
-    document.addEventListener('DOMContentLoaded', function () {
-      var csrfToken = document.querySelector('meta[name="csrf-token"]').content;
-
-      // Same-origin JSON request: bounded by a timeout and tolerant of non-JSON bodies.
-      // A 401 here means wrong credentials, so it is reported rather than redirected.
-      var requestTimeoutMs = 15000;
-      function requestJson(url, init) {
-        var controller = new AbortController();
-        var timer = setTimeout(function () { controller.abort(); }, requestTimeoutMs);
-        init.signal = controller.signal;
-        return fetch(url, init)
-          .then(function (res) {
-            return res.text().then(function (text) {
-              var body = {};
-              try { body = text ? JSON.parse(text) : {}; } catch (parseError) { body = {}; }
-              if (!body || typeof body !== 'object') body = {};
-              return { ok: res.ok, status: res.status, body: body };
-            });
-          })
-          .finally(function () { clearTimeout(timer); });
-      }
-      function requestErrorMessage(err, fallback) {
-        return err && err.name === 'AbortError' ? 'The request timed out.' : fallback;
-      }
-      var form = document.getElementById('login-form');
-      form.addEventListener('submit', function (e) {
-        e.preventDefault();
-        if (form.getAttribute('aria-busy') === 'true') return;
-        var submitButton = document.getElementById('login_btn');
-        var username = document.getElementById('username').value;
-        var password = document.getElementById('password').value;
-        var errorEl = document.getElementById('error-msg');
-        if (errorEl) {
-          errorEl.setAttribute('hidden', 'hidden');
-          errorEl.textContent = '';
-        }
-        if (!username || !password) {
-          if (errorEl) {
-            errorEl.textContent = 'Enter your username and password.';
-            errorEl.removeAttribute('hidden');
-          }
-          return;
-        }
-        form.setAttribute('aria-busy', 'true');
-        submitButton.disabled = true;
-        submitButton.textContent = 'Signing in…';
-        requestJson('/auth/login', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': csrfToken,
-          },
-          body: JSON.stringify({ username: username, password: password }),
-        })
-          .then(function (result) {
-            if (!result.ok) {
-              throw new Error(result.body.error || result.body.message || 'Login failed');
-            }
-            window.location.href = '/servers';
-          })
-          .catch(function (err) {
-            if (errorEl) {
-              errorEl.textContent = requestErrorMessage(err, err.message || 'Login failed');
-              errorEl.removeAttribute('hidden');
-              errorEl.focus();
-            }
-          })
-          .finally(function () {
-            form.setAttribute('aria-busy', 'false');
-            submitButton.disabled = false;
-            submitButton.textContent = 'Sign in';
-          });
-      });
-    });
-  </script>
+  <script src="/js/console.js"></script>
 </body>
 </html>

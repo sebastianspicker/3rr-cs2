@@ -153,8 +153,7 @@
   overflow-wrap: anywhere;
 }
 
-.nav-server-endpoint,
-.rail-server-endpoint {
+.nav-server-endpoint {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--fs-micro);
@@ -191,8 +190,4 @@
 .rail-foot .btn {
   justify-content: flex-start;
   width: 100%;
-}
-
-.rail-scrim {
-  display: none;
 }

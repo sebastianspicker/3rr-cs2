@@ -1,20 +1,19 @@
 /** RCON connection lifecycle, removal ownership, and bounded shutdown. */
-import type Rcon from 'rcon-srcds';
 import logger from '../../infrastructure/logging';
-import {
-  createAuthenticatedRconConnection,
-  type AuthenticatedRconConnection,
-  waitBeforeSend,
-} from './rconConnection';
+import { executionContext } from '../../shared/executionContext';
+import type { RconClient } from './rconClient';
+import { createAuthenticatedRconConnection, waitBeforeSend } from './rconConnection';
 import { RconCommandExecutor } from './rconCommandExecutor';
 import * as limits from './rconConstants';
+import { connectFailureText, RconConnectionError } from './rconErrors';
 import { RconHeartbeatSupervisor } from './rconHeartbeat';
 import { initializeRconConnections } from './rconInitialization';
 import { RconObservationCache } from './rconObservationCache';
-import { positiveInt, validatedManagerOption } from './rconProviders';
 import { RconSocketRegistry } from './rconSocketRegistry';
 import {
   emptyInitSummary,
+  type RconConnectFailure,
+  type RconConnectionInfo,
   type RconDisconnectResult,
   type RconExecutionOptions,
   type RconInitSummary,
@@ -28,13 +27,35 @@ import {
   type ServerRecord,
 } from './rconTypes';
 
+/** Pending-socket key for probes, which belong to no stored server. */
+const PROBE_ID = 'probe';
+
+interface ConnectionAttempt {
+  promise: Promise<boolean>;
+  cancelled: boolean;
+  /** The attempt that replaces a cancelled one; whoever waits gets its result. */
+  replacement?: Promise<boolean>;
+}
+
+function positiveOption(name: string, value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 2_147_483_647) {
+    throw new RangeError(`${name} must be an integer between 1 and 2147483647`);
+  }
+  return value;
+}
+
 export class RconConnectionLifecycle {
   private readonly sockets: RconSocketRegistry;
   private readonly heartbeat: RconHeartbeatSupervisor;
   private readonly commands: RconCommandExecutor;
   private readonly observations: RconObservationCache;
   private readonly servers = new Map<string, ServerInfo>();
-  private readonly reconnecting = new Map<string, Promise<boolean>>();
+  private readonly attempts = new Map<string, ConnectionAttempt>();
+  private readonly connectFailures = new Map<
+    string,
+    { reason: RconConnectFailure; pausedUntil: number }
+  >();
   private readonly removedServers = new Set<string>();
   private readonly authTimeoutMs: number;
   private readonly startupConcurrency: number;
@@ -48,24 +69,37 @@ export class RconConnectionLifecycle {
     private readonly store: RconServerStore,
     options: RconManagerOptions = {}
   ) {
-    this.authTimeoutMs = positiveInt(options.authTimeoutMs, limits.DEFAULT_AUTH_TIMEOUT_MS);
-    this.commandTimeoutMs = positiveInt(
-      options.commandTimeoutMs ?? process.env.RCON_COMMAND_TIMEOUT_MS,
-      2000
+    this.authTimeoutMs = positiveOption(
+      'authTimeoutMs',
+      options.authTimeoutMs,
+      limits.DEFAULT_AUTH_TIMEOUT_MS
     );
-    this.totalDeadlineMs = validatedManagerOption(
+    this.commandTimeoutMs = positiveOption(
+      'commandTimeoutMs',
+      options.commandTimeoutMs,
+      limits.DEFAULT_COMMAND_TIMEOUT_MS
+    );
+    this.totalDeadlineMs = positiveOption(
       'totalDeadlineMs',
       options.totalDeadlineMs,
       limits.DEFAULT_TOTAL_DEADLINE_MS
     );
-    this.startupConcurrency = validatedManagerOption(
+    this.startupConcurrency = positiveOption(
       'startupConcurrency',
       options.startupConcurrency,
       limits.DEFAULT_STARTUP_CONCURRENCY
     );
     this.sockets = new RconSocketRegistry(
-      positiveInt(options.disconnectTimeoutMs, limits.RCON_DISCONNECT_TIMEOUT_MS),
-      positiveInt(options.forceDisconnectTimeoutMs, limits.RCON_FORCE_DISCONNECT_TIMEOUT_MS),
+      positiveOption(
+        'disconnectTimeoutMs',
+        options.disconnectTimeoutMs,
+        limits.RCON_DISCONNECT_TIMEOUT_MS
+      ),
+      positiveOption(
+        'forceDisconnectTimeoutMs',
+        options.forceDisconnectTimeoutMs,
+        limits.RCON_FORCE_DISCONNECT_TIMEOUT_MS
+      ),
       (serverId) => this.observations?.invalidateServer(serverId)
     );
     this.commands = this.createCommandExecutor(options);
@@ -78,12 +112,12 @@ export class RconConnectionLifecycle {
     return new RconCommandExecutor({
       sockets: this.sockets,
       commandTimeoutMs: this.commandTimeoutMs,
-      maxQueuedPerServer: validatedManagerOption(
+      maxQueuedPerServer: positiveOption(
         'maxQueuedPerServer',
         options.maxQueuedPerServer,
         limits.DEFAULT_MAX_QUEUED_PER_SERVER
       ),
-      maxQueuedGlobal: validatedManagerOption(
+      maxQueuedGlobal: positiveOption(
         'maxQueuedGlobal',
         options.maxQueuedGlobal,
         limits.DEFAULT_MAX_QUEUED_GLOBAL
@@ -110,14 +144,24 @@ export class RconConnectionLifecycle {
 
   private createHeartbeat(options: RconManagerOptions): RconHeartbeatSupervisor {
     return new RconHeartbeatSupervisor(this.sockets, this.commands, {
-      intervalMs: positiveInt(options.heartbeatIntervalMs, limits.HEARTBEAT_INTERVAL_MS),
-      maxIntervalMs: positiveInt(options.maxHeartbeatIntervalMs, limits.MAX_HEARTBEAT_INTERVAL_MS),
-      timeoutMs: positiveInt(options.heartbeatTimeoutMs, limits.HEARTBEAT_TIMEOUT_MS),
-      isRemoved: (serverId) => this.removedServers.has(serverId),
-      isShuttingDown: () => this.shuttingDown,
+      intervalMs: positiveOption(
+        'heartbeatIntervalMs',
+        options.heartbeatIntervalMs,
+        limits.HEARTBEAT_INTERVAL_MS
+      ),
+      maxIntervalMs: positiveOption(
+        'maxHeartbeatIntervalMs',
+        options.maxHeartbeatIntervalMs,
+        limits.MAX_HEARTBEAT_INTERVAL_MS
+      ),
+      timeoutMs: positiveOption(
+        'heartbeatTimeoutMs',
+        options.heartbeatTimeoutMs,
+        limits.HEARTBEAT_TIMEOUT_MS
+      ),
+      isActive: (serverId) => this.servers.has(serverId) && !this.shouldAbortConnection(serverId),
       createDeadline: () => this.createDeadline(),
-      reconnect: (serverId, server, executionOptions) =>
-        this.reconnect(serverId, server, executionOptions),
+      reconnect: (serverId, executionOptions) => this.reconnect(serverId, executionOptions),
     });
   }
 
@@ -131,40 +175,55 @@ export class RconConnectionLifecycle {
       store: this.store,
       hasConnection: (serverId) => this.sockets.has(serverId),
       rememberServer: (server) => this.rememberServer(server),
-      connect: (serverId, server) => this.connect(serverId, server),
+      connect: async (serverId) => {
+        // A command may have tried this server already while it waited for its turn.
+        const paused = this.pausedFailure(serverId);
+        if (paused) return connectFailureText(paused);
+        if (await this.reconnect(serverId)) return null;
+        const reason = this.connectFailures.get(serverId)?.reason;
+        return reason ? connectFailureText(reason) : 'RCON initialization failed';
+      },
       concurrency: this.startupConcurrency,
     });
   }
 
+  /** Connects on an operator's request, with the current address and password. */
   async connectServer(server: ServerRecord): Promise<boolean> {
     const serverId = String(server.id);
     const removalStillOwnsConnection =
       this.sockets.has(serverId) ||
-      this.reconnecting.has(serverId) ||
+      this.attempts.has(serverId) ||
       this.sockets.hasPending(serverId);
     if (this.removedServers.has(serverId) && removalStillOwnsConnection) return false;
 
     this.removedServers.delete(serverId);
+    this.connectFailures.delete(serverId);
     this.heartbeat.resetServer(serverId);
-    const serverInfo = this.rememberServer(server);
-    return this.reconnect(serverId, serverInfo);
+    this.rememberServer(server);
+    // An attempt that is already running may use the previous address or password.
+    const running = this.attempts.get(serverId);
+    if (running) {
+      running.cancelled = true;
+      for (const conn of this.sockets.pendingForServer(serverId)) conn.connection.destroy();
+      running.replacement = running.promise.catch(() => false).then(() => this.reconnect(serverId));
+      return running.replacement;
+    }
+    return this.reconnect(serverId);
   }
 
-  async probeServer(server: ServerRecord): Promise<void> {
-    const serverId = String(server.id);
-    const connection = await this.createAuthenticatedConnection(
-      serverId,
+  /** Tries a login without storing anything. Returns the reason if it fails. */
+  async probeServer(server: Omit<ServerRecord, 'id'>): Promise<RconConnectFailure | null> {
+    const result = await createAuthenticatedRconConnection({
+      serverId: PROBE_ID,
       server,
-      server.rconPassword
-    );
-    if (!connection?.conn.isConnected() || !connection.conn.isAuthenticated()) {
-      throw new Error('RCON authentication failed');
-    }
-    try {
-      connection.conn.connection.end();
-    } catch {
-      connection.conn.connection.destroy();
-    }
+      encryptedPassword: server.rconPassword,
+      authTimeoutMs: this.authTimeoutMs,
+      shouldAbort: () => this.shuttingDown,
+      trackPendingSocket: (connection) => this.sockets.trackPending(PROBE_ID, connection),
+    });
+    if ('failure' in result) return result.failure === 'aborted' ? 'unreachable' : result.failure;
+    result.conn.connection.destroy();
+    return null;
   }
 
   createDeadline(): number {
@@ -196,56 +255,33 @@ export class RconConnectionLifecycle {
     });
   }
 
-  async connect(
-    serverId: string,
-    server: ServerInfo,
-    options: RconExecutionOptions = {}
-  ): Promise<boolean> {
-    if (this.shouldAbortConnection(serverId)) return false;
-    if (
-      !(await waitBeforeSend(
-        this.disconnectExistingConnection(serverId),
-        options.deadlineAt,
-        options.signal
-      ))
-    ) {
-      return false;
-    }
-
-    // Fetch the password on every connection attempt; server state never caches secrets.
-    const encryptedPassword = this.store.getRconPassword(server.id);
-    if (!encryptedPassword) {
-      logger.error({ server_id: serverId }, '[rcon] No password found in DB');
-      return false;
-    }
-    if (this.shuttingDown) return false;
-
-    const connection = await this.createAuthenticatedConnection(
-      serverId,
-      server,
-      encryptedPassword,
-      options
-    );
-    return connection ? this.storeAuthenticatedConnection(serverId, server, connection) : false;
-  }
-
   async disconnectRcon(serverId: string): Promise<RconDisconnectResult> {
     this.heartbeat.stopServer(serverId);
     return this.sockets.disconnect(serverId);
   }
 
-  getConnectionInfo(
-    serverId: string
-  ): { host: string; port: number; connected: boolean; authenticated: boolean } | null {
-    return this.sockets.getConnectionInfo(serverId);
+  getConnectionInfo(serverId: string): RconConnectionInfo | null {
+    const failure = this.connectFailures.get(serverId)?.reason ?? null;
+    const connection = this.sockets.getConnectionInfo(serverId);
+    if (connection) return { ...connection, failure };
+    const server = this.servers.get(serverId);
+    if (!server || !failure) return null;
+    return {
+      host: server.serverIP,
+      port: server.serverPort,
+      connected: false,
+      authenticated: false,
+      failure,
+    };
   }
 
   async removeServer(serverId: string): Promise<RconDisconnectResult> {
     this.removedServers.add(serverId);
     this.servers.delete(serverId);
+    this.connectFailures.delete(serverId);
     this.commands.cancelServer(serverId);
     this.observations.invalidateServer(serverId);
-    this.heartbeat.removeServer(serverId);
+    this.heartbeat.resetServer(serverId);
     const pendingConnections = this.sockets.pendingForServer(serverId);
     const [managedResult, ...pendingResults] = await Promise.all([
       this.disconnectRcon(serverId),
@@ -288,104 +324,118 @@ export class RconConnectionLifecycle {
     return summary;
   }
 
-  private rememberServer(server: ServerInfo): ServerInfo {
-    const serverInfo = {
+  private rememberServer(server: ServerInfo): void {
+    this.servers.set(String(server.id), {
       id: server.id,
       serverIP: server.serverIP,
       serverPort: server.serverPort,
-    };
-    this.servers.set(String(server.id), serverInfo);
-    return serverInfo;
+    });
   }
 
-  private async reconnect(
-    serverId: string,
-    server: ServerInfo,
-    options: RconExecutionOptions = {}
-  ): Promise<boolean> {
-    if (this.removedServers.has(serverId)) return false;
-    const existing = this.reconnecting.get(serverId);
-    if (existing) return waitBeforeSend(existing, options.deadlineAt, options.signal);
-    const reconnecting = (async () => {
-      await this.disconnectRcon(serverId);
-      return this.connect(serverId, server, options);
-    })().finally(() => this.reconnecting.delete(serverId));
-    this.reconnecting.set(serverId, reconnecting);
-    return waitBeforeSend(reconnecting, options.deadlineAt, options.signal);
+  /** One attempt per server at a time. It ignores its callers' limits; each caller keeps its own. */
+  private reconnect(serverId: string, options: RconExecutionOptions = {}): Promise<boolean> {
+    let attempt = this.attempts.get(serverId);
+    if (!attempt) {
+      const started: ConnectionAttempt = { promise: Promise.resolve(false), cancelled: false };
+      // The connection outlives the request that needs it; keep that request's context out.
+      started.promise = executionContext
+        .exit(() => this.attemptConnection(serverId, started))
+        .finally(() => this.attempts.delete(serverId));
+      this.attempts.set(serverId, started);
+      attempt = started;
+    }
+    const current = attempt;
+    const result = current.promise.then(
+      (connected) => current.replacement ?? connected,
+      (error: unknown) => current.replacement ?? Promise.reject(error)
+    );
+    return waitBeforeSend(result, options.deadlineAt, options.signal);
   }
 
-  private createAuthenticatedConnection(
-    serverId: string,
-    server: ServerInfo,
-    encryptedPassword: string,
-    options: RconExecutionOptions = {}
-  ) {
-    return createAuthenticatedRconConnection({
+  private async attemptConnection(serverId: string, attempt: ConnectionAttempt): Promise<boolean> {
+    const shouldAbort = () => attempt.cancelled || this.shouldAbortConnection(serverId);
+    const server = this.servers.get(serverId);
+    if (!server || shouldAbort()) return false;
+    const { closed } = await this.disconnectRcon(serverId);
+    if (shouldAbort()) return false;
+    if (!closed) return this.connectionFailed(serverId, 'unreachable');
+
+    // Fetch the password on every connection attempt; server state never caches secrets.
+    const encryptedPassword = this.store.getRconPassword(server.id);
+    if (!encryptedPassword) {
+      logger.error({ server_id: serverId }, '[rcon] No password found in DB');
+      return false;
+    }
+    const result = await createAuthenticatedRconConnection({
       serverId,
       server,
       encryptedPassword,
       authTimeoutMs: this.authTimeoutMs,
-      shouldAbort: () => this.shouldAbortConnection(serverId),
+      shouldAbort,
       trackPendingSocket: (connection) => this.sockets.trackPending(serverId, connection),
-      deadlineAt: options.deadlineAt,
-      signal: options.signal,
     });
+    if ('failure' in result) {
+      return result.failure === 'aborted' ? false : this.connectionFailed(serverId, result.failure);
+    }
+    const { conn } = result;
+    if (shouldAbort()) {
+      conn.connection.destroy();
+      return false;
+    }
+    if (!this.isUsableConnection(conn)) return this.connectionFailed(serverId, 'unreachable');
+    this.connectFailures.delete(serverId);
+    this.sockets.store(serverId, server, result);
+    this.heartbeat.start(serverId);
+    return true;
+  }
+
+  /** Remembers why, pauses commands for a moment, and keeps trying in the background. */
+  private connectionFailed(serverId: string, reason: RconConnectFailure): false {
+    const answered = reason === 'auth_rejected';
+    const pauseMs = answered ? limits.AUTH_REJECTED_PAUSE_MS : limits.UNREACHABLE_PAUSE_MS;
+    this.connectFailures.set(serverId, { reason, pausedUntil: Date.now() + pauseMs });
+    this.heartbeat.retryLater(serverId, answered ? pauseMs : 0);
+    return false;
+  }
+
+  /** The reason of the last failure while no new attempt should be made. */
+  private pausedFailure(serverId: string): RconConnectFailure | null {
+    const failure = this.connectFailures.get(serverId);
+    const paused = failure && failure.pausedUntil > Date.now() && !this.attempts.has(serverId);
+    return paused ? failure.reason : null;
   }
 
   private async getCommandConnection(
     serverId: string,
     options: RconExecutionOptions
-  ): Promise<Rcon> {
-    await waitBeforeSend(this.readyPromise, options.deadlineAt, options.signal);
+  ): Promise<RconClient> {
     this.throwIfRemoved(serverId);
-    const server = this.getKnownServer(serverId);
+    if (!this.servers.has(serverId)) throw new Error(`Unknown server_id: ${serverId}`);
     let connection = this.sockets.get(serverId);
     if (!this.isUsableConnection(connection)) {
+      const paused = this.pausedFailure(serverId);
+      if (paused) throw new RconConnectionError(paused);
       logger.info({ server_id: serverId }, '[rcon] Connection issue, reconnecting');
-      await this.reconnect(serverId, server, options);
+      await this.reconnect(serverId, options);
       connection = this.sockets.get(serverId);
     }
     this.throwIfRemoved(serverId);
     if (!this.isUsableConnection(connection)) {
+      const reason = this.connectFailures.get(serverId)?.reason;
+      if (reason) throw new RconConnectionError(reason);
       throw new Error(`No valid connection after reconnect for server ${serverId}`);
     }
     return connection;
-  }
-
-  private getKnownServer(serverId: string): ServerInfo {
-    const server = this.servers.get(serverId);
-    if (!server) throw new Error(`Unknown server_id: ${serverId}`);
-    return server;
   }
 
   private throwIfRemoved(serverId: string): void {
     if (this.removedServers.has(serverId)) throw new Error(`Server ${serverId} has been removed`);
   }
 
-  private isUsableConnection(connection: Rcon | undefined): connection is Rcon {
+  private isUsableConnection(connection: RconClient | undefined): connection is RconClient {
     return Boolean(
       connection?.isConnected() && connection.isAuthenticated() && connection.connection.writable
     );
-  }
-
-  private async disconnectExistingConnection(serverId: string): Promise<boolean> {
-    if (!this.sockets.has(serverId)) return true;
-    return (await this.disconnectRcon(serverId)).closed;
-  }
-
-  private storeAuthenticatedConnection(
-    serverId: string,
-    server: ServerInfo,
-    connection: AuthenticatedRconConnection
-  ): boolean {
-    const { conn } = connection;
-    if (this.shouldAbortConnection(serverId) || !conn.isConnected() || !conn.isAuthenticated()) {
-      conn.connection.destroy();
-      return false;
-    }
-    this.sockets.store(serverId, server, connection, this.heartbeat.failureCount(serverId));
-    this.heartbeat.start(serverId, server);
-    return true;
   }
 
   private shouldAbortConnection(serverId: string): boolean {

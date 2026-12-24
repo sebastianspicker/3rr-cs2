@@ -26,7 +26,7 @@
     <div class="form-shell route-workspace route-workspace--split">
       <div class="panel route-main">
         <div class="panel-header"><h2>Connection details</h2></div>
-        <form id="add-server-form">
+        <form id="add-server-form" method="post" action="/api/add-server">
           <div class="mb-3">
             <label for="serverIP" class="form-label">Server address</label>
             <input
@@ -93,98 +93,6 @@
   </div>
 
   <script src="/js/console.js"></script>
-  <script nonce="<%= cspNonce %>">
-    document.addEventListener('DOMContentLoaded', function () {
-      var csrfToken = document.querySelector('meta[name="csrf-token"]').content;
-
-      // Same-origin JSON request: bounded by a timeout, tolerant of non-JSON bodies, and
-      // redirecting to the login page when the session has expired (401).
-      var requestTimeoutMs = 15000;
-      function requestJson(url, init) {
-        var controller = new AbortController();
-        var timer = setTimeout(function () { controller.abort(); }, requestTimeoutMs);
-        init.signal = controller.signal;
-        return fetch(url, init)
-          .then(function (res) {
-            return res.text().then(function (text) {
-              var body = {};
-              try { body = text ? JSON.parse(text) : {}; } catch (parseError) { body = {}; }
-              if (!body || typeof body !== 'object') body = {};
-              // Only the session check's own 401 means "signed out"; a route may use 401 for
-              // other reasons (a wrong current password, for example).
-              if (res.status === 401 && body.error === 'Unauthorized') {
-                window.location.assign('/?expired=1');
-                body.error = 'Session expired. Redirecting to sign in…';
-              }
-              return { ok: res.ok, status: res.status, body: body };
-            });
-          })
-          .finally(function () { clearTimeout(timer); });
-      }
-      function requestErrorMessage(err, fallback) {
-        return err && err.name === 'AbortError' ? 'The request timed out.' : fallback;
-      }
-      var form = document.getElementById('add-server-form');
-      var cancel = document.getElementById('add-server-cancel');
-      cancel.addEventListener('click', function (event) {
-        if (form.getAttribute('aria-busy') === 'true') event.preventDefault();
-      });
-      form.addEventListener('submit', function (e) {
-        e.preventDefault();
-        if (form.getAttribute('aria-busy') === 'true') return;
-        var submitButton = document.getElementById('submitButton');
-        var status = document.getElementById('add-server-status');
-        var server_ip = document.getElementById('serverIP').value;
-        var server_port = document.getElementById('serverPort').value;
-        var rcon_password = document.getElementById('rconPassword').value;
-        if (!server_ip || !server_port || !rcon_password) {
-          status.textContent = 'Enter the server address, RCON port, and RCON password.';
-          status.className = 'alert alert-danger mt-sm';
-          status.hidden = false;
-          return;
-        }
-        status.textContent = 'Connecting to the server and verifying RCON credentials…';
-        status.className = 'alert alert-secondary mt-sm';
-        status.hidden = false;
-        form.setAttribute('aria-busy', 'true');
-        cancel.setAttribute('aria-disabled', 'true');
-        cancel.tabIndex = -1;
-        form.querySelectorAll('input').forEach(function (input) { input.readOnly = true; });
-        submitButton.disabled = true;
-        submitButton.textContent = 'Verifying RCON…';
-        requestJson('/api/add-server', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': csrfToken,
-          },
-          body: JSON.stringify({ server_ip: server_ip, server_port: server_port, rcon_password: rcon_password }),
-          })
-          .then(function (result) {
-            if (!result.ok) {
-              throw new Error(result.body.error || result.body.message || 'An error occurred while adding the server.');
-            }
-            window.location.assign('/servers');
-          })
-          .catch(function (err) {
-            status.textContent = err instanceof TypeError || (err && err.name === 'AbortError')
-              ? 'The result could not be confirmed. Check the fleet before adding this server again.'
-              : err.message || 'The server could not be added. Check the endpoint and credentials.';
-            status.className = 'alert alert-danger mt-sm';
-            status.hidden = false;
-            status.focus();
-          })
-          .finally(function () {
-            form.setAttribute('aria-busy', 'false');
-            cancel.removeAttribute('aria-disabled');
-            cancel.removeAttribute('tabindex');
-            form.querySelectorAll('input').forEach(function (input) { input.readOnly = false; });
-            submitButton.disabled = false;
-            submitButton.textContent = 'Verify and add server';
-          });
-      });
-    });
-  </script>
   <%- include('partials/footer') %>
 </body>
 </html>

@@ -1,25 +1,16 @@
 <section class="panel surface scrim-panel" aria-labelledby="scrim-controls-heading">
-          <div class="panel-header">
-            <h2 id="scrim-controls-heading">Scrim controls</h2>
-          </div>
-
-          <div class="section-label">Round Count</div>
-          <div class="btn-grid cols-3" id="maxrounds-presets">
-            <button id="maxrounds_16" class="btn btn-secondary">16 Rounds</button>
-            <button id="maxrounds_24" class="btn btn-secondary">24 Rounds</button>
-            <button id="maxrounds_30" class="btn btn-secondary">30 Rounds</button>
-          </div>
-
-          <div class="section-label">Overtime</div>
-          <div class="btn-grid cols-2">
-            <div class="btn-pair" role="group" aria-label="Overtime">
-              <button id="overtime_on"  data-toggle-group="overtime" data-toggle-val="1" aria-pressed="false" class="btn btn-info">OT On</button>
-              <button id="overtime_off" data-toggle-group="overtime" data-toggle-val="0" aria-pressed="false" class="btn btn-outline-info">Off</button>
-            </div>
-          </div>
-          <div class="btn-grid cols-3 mt-sm" id="ot-rounds-presets">
-            <button id="ot_rounds_3" class="btn btn-secondary">MR3</button>
-            <button id="ot_rounds_5" class="btn btn-secondary">MR5</button>
-            <button id="ot_rounds_6" class="btn btn-secondary btn-active">MR6</button>
-          </div>
+  <div class="panel-header">
+    <h2 id="scrim-controls-heading">Scrim controls</h2>
+  </div>
+  <%- include('setting', { key: 'maxrounds', name: 'Round count', options: [[16, '16'], [24, '24'], [30, '30']] }) %>
+  <%- include('setting', { key: 'overtime', name: 'Overtime' }) %>
+  <div class="setting" role="radiogroup" aria-labelledby="ot-rounds-name" aria-describedby="ot-rounds-help">
+    <span class="setting-name" id="ot-rounds-name">Overtime length</span>
+    <span class="setting-choices">
+      <label><input type="radio" name="ot_rounds" value="4"> MR2</label>
+      <label><input type="radio" name="ot_rounds" value="6" checked> MR3</label>
+      <label><input type="radio" name="ot_rounds" value="10"> MR5</label>
+    </span>
+    <small id="ot-rounds-help">Sent the next time you turn overtime on.</small>
+  </div>
 </section>

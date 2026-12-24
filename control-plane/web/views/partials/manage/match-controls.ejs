@@ -1,69 +1,55 @@
-
 <section class="panel surface match-panel" aria-labelledby="match-controls-heading">
-          <div class="panel-header">
-            <h2 id="match-controls-heading" aria-label="Quick Commands">Match controls</h2>
-          </div>
+  <div class="panel-header">
+    <h2 id="match-controls-heading">Match controls</h2>
+  </div>
 
-          <div class="btn-grid cols-3 match-primary-grid">
-            <button id="pause_game"     class="btn btn-secondary">Pause</button>
-            <button id="unpause_game"   class="btn btn-secondary">Unpause</button>
-            <button id="start_warmup"   class="btn btn-secondary">Warmup</button>
-          </div>
-          <button id="matchzy_match" class="btn btn-primary w-100 mt-sm">Start match</button>
+  <div class="btn-grid cols-3 match-primary-grid">
+    <button type="button" id="pause_game" class="btn btn-secondary">Pause</button>
+    <button type="button" id="unpause_game" class="btn btn-secondary">Unpause</button>
+    <button type="button" id="start_warmup" class="btn btn-secondary">Warmup</button>
+  </div>
+  <button type="button" id="matchzy_match" class="btn btn-primary w-100">Start match</button>
 
-          <details class="inline-advanced match-advanced" id="advanced-controls">
-            <summary>Advanced controls</summary>
-            <div class="section-label">Bots</div>
-            <div class="btn-grid cols-3">
-              <button id="add_bot" class="btn btn-secondary">Add Bot</button>
-              <button id="kill_bots" class="btn btn-secondary">Kill Bots</button>
-              <button id="kick_all_bots" class="btn btn-danger-outline">Kick All</button>
-            </div>
+  <details class="inline-advanced match-advanced" id="advanced-controls">
+    <summary>Advanced controls</summary>
+    <h3 class="section-label">Match control</h3>
+    <div class="btn-grid cols-3">
+      <button type="button" id="scramble_teams" class="btn btn-secondary">Scramble</button>
+      <button type="button" id="knife_start" class="btn btn-secondary">Knife</button>
+      <button type="button" id="swap_team" class="btn btn-secondary">Swap</button>
+      <button type="button" id="matchzy_coach_ct" class="btn btn-secondary" aria-describedby="coach-help">Coach CT</button>
+      <button type="button" id="matchzy_coach_t" class="btn btn-secondary" aria-describedby="coach-help">Coach T</button>
+      <button type="button" id="matchzy_abort" class="btn btn-danger">Abort match</button>
+    </div>
+    <small id="coach-help">Coach needs a plugin that adds <code>css_matchzy_coach</code>. MatchZy does not have it.</small>
 
-            <div class="section-label">Match control</div>
-            <div class="btn-grid cols-3">
-              <button id="scramble_teams" class="btn btn-secondary">Scramble</button>
-              <button id="knife_start" class="btn btn-secondary">Knife</button>
-              <button id="swap_team" class="btn btn-secondary">Swap</button>
-              <button id="matchzy_abort" class="btn btn-danger">Abort Match</button>
-              <button id="matchzy_coach_ct" class="btn btn-secondary">Coach CT</button>
-              <button id="matchzy_coach_t" class="btn btn-secondary">Coach T</button>
-            </div>
+    <h3 class="section-label">Bots</h3>
+    <div class="btn-grid cols-3">
+      <button type="button" id="add_bot" class="btn btn-secondary">Add bot</button>
+      <button type="button" id="kill_bots" class="btn btn-secondary">Kill bots</button>
+      <button type="button" id="kick_all_bots" class="btn btn-danger">Kick all</button>
+    </div>
 
-            <div class="section-label">Match settings</div>
-            <div class="btn-grid cols-2">
-              <div class="btn-pair" role="group" aria-label="Team limit">
-                <button id="limitteams_on" data-toggle-group="limitteams" data-toggle-val="1" aria-pressed="false" class="btn btn-info">Limit On</button>
-                <button id="limitteams_off" data-toggle-group="limitteams" data-toggle-val="0" aria-pressed="false" class="btn btn-outline-info">Off</button>
-              </div>
-              <div class="btn-pair" role="group" aria-label="Team balance">
-                <button id="autoteam_on" data-toggle-group="autoteam" data-toggle-val="1" aria-pressed="false" class="btn btn-info">Balance On</button>
-                <button id="autoteam_off" data-toggle-group="autoteam" data-toggle-val="0" aria-pressed="false" class="btn btn-outline-info">Off</button>
-              </div>
-              <div class="btn-pair" role="group" aria-label="Friendly fire">
-                <button id="friendlyfire_on" data-toggle-group="friendlyfire" data-toggle-val="1" aria-pressed="false" class="btn btn-info">FF On</button>
-                <button id="friendlyfire_off" data-toggle-group="friendlyfire" data-toggle-val="0" aria-pressed="false" class="btn btn-outline-info">Off</button>
-              </div>
-              <div class="btn-pair" role="group" aria-label="Automatic kick">
-                <button id="autokick_on" data-toggle-group="autokick" data-toggle-val="1" aria-pressed="false" class="btn btn-info">Kick On</button>
-                <button id="autokick_off" data-toggle-group="autokick" data-toggle-val="0" aria-pressed="false" class="btn btn-outline-info">Off</button>
-              </div>
-            </div>
+    <h3 class="section-label">Match settings</h3>
+    <%- include('setting', { key: 'limitteams', name: 'Team limit' }) %>
+    <%- include('setting', { key: 'autoteam', name: 'Team balance' }) %>
+    <%- include('setting', { key: 'friendlyfire', name: 'Friendly fire' }) %>
+    <%- include('setting', { key: 'autokick', name: 'Automatic kick' }) %>
 
-            <div class="section-label">Round backups</div>
-            <div class="btn-grid cols-3">
-              <button id="list_backups" class="btn btn-secondary">List</button>
-              <button id="restore_backup" class="btn btn-secondary">Restore</button>
-              <button id="restore_latest_backup" class="btn btn-secondary">Latest</button>
-            </div>
-            <div id="backup-list-result" class="mt-sm" aria-live="polite" hidden>
-              <p id="backup-list-state" class="rcon-response-label"></p>
-              <pre id="backup-list-output"></pre>
-            </div>
-            <div id="restore_backup_row" class="input-row mt-sm" hidden>
-              <input type="number" id="restore_round_input" class="form-control" placeholder="Round # (1–99)" min="1" max="99" aria-label="Round number to restore (1–99)">
-              <button id="restore_round_submit" class="btn btn-primary">Go</button>
-              <button id="restore_round_cancel" class="btn btn-secondary" aria-label="Cancel round restore">✕</button>
-            </div>
-          </details>
+    <h3 class="section-label">Round backups</h3>
+    <div class="btn-grid cols-3">
+      <button type="button" id="list_backups" class="btn btn-secondary">List</button>
+      <button type="button" id="restore_backup" class="btn btn-secondary" aria-expanded="false" aria-controls="restore_backup_row">Restore round</button>
+      <button type="button" id="restore_latest_backup" class="btn btn-secondary">Restore latest</button>
+    </div>
+    <div id="restore_backup_row" class="input-row mt-sm" hidden>
+      <input type="number" id="restore_round_input" class="form-control" placeholder="Round (1–99)" min="1" max="99" aria-label="Round number to restore (1–99)">
+      <button type="button" id="restore_round_submit" class="btn btn-secondary">Restore</button>
+      <button type="button" id="restore_round_cancel" class="btn btn-ghost">Cancel</button>
+    </div>
+    <div id="backup-list-result" class="mt-sm" aria-live="polite" hidden>
+      <p id="backup-list-state" class="rcon-response-label"></p>
+      <pre id="backup-list-output"></pre>
+    </div>
+  </details>
 </section>

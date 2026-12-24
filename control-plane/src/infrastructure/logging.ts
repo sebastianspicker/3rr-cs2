@@ -11,9 +11,14 @@ export function logContextFields(): { request_id?: string; server_id?: string } 
     : { request_id: store.requestId };
 }
 
+const requestedLevel = process.env.LOG_LEVEL?.trim().toLowerCase() || 'info';
+const levelIsKnown = requestedLevel === 'silent' || requestedLevel in pino.levels.values;
+
 const logger = pino({
-  level: process.env.LOG_LEVEL ?? 'info',
+  level: levelIsKnown ? requestedLevel : 'info',
   mixin: logContextFields,
+  // Without a serializer an Error under these names is written as {}.
+  serializers: { error: pino.stdSerializers.err, reason: pino.stdSerializers.err },
   // Request bodies carry passwords, and URL errors carry their input (REDIS_URL holds the
   // Redis password); never let an error object or field write them out.
   redact: {
@@ -24,8 +29,12 @@ const logger = pino({
       'err.cause.input',
       'error.body',
       'error.input',
+      'error.cause.body',
+      'error.cause.input',
       'reason.body',
       'reason.input',
+      'reason.cause.body',
+      'reason.cause.input',
       '*.body',
       'body',
       'password',
@@ -43,5 +52,9 @@ const logger = pino({
     censor: '[redacted]',
   },
 });
+
+if (!levelIsKnown) {
+  logger.warn({ LOG_LEVEL: requestedLevel }, '[log] unknown LOG_LEVEL; using info');
+}
 
 export default logger;

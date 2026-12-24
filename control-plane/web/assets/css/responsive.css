@@ -77,6 +77,59 @@
   }
 }
 
+@media (max-width: 860px) {
+  /* Server rows become two lines: identity and state, then endpoint and time. */
+  .server-list-head {
+    display: none;
+  }
+
+  .server-choice-row {
+    column-gap: var(--s-3);
+    grid-template-areas:
+      'name status'
+      'addr time';
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: var(--s-2);
+    row-gap: 0;
+  }
+
+  .server-choice-row > .server-choice {
+    grid-area: name;
+  }
+
+  .server-choice-row > .server-choice-status {
+    grid-area: status;
+    justify-content: flex-end;
+  }
+
+  .server-choice-row > .server-choice-endpoint {
+    grid-area: addr;
+    padding-left: 30px;
+  }
+
+  .server-choice-row > .server-choice-time {
+    column-gap: var(--s-2);
+    grid-area: time;
+    justify-content: flex-end;
+  }
+
+  .server-choice-time-value {
+    font-size: var(--fs-micro);
+  }
+
+  .server-choice-row:has(.server-overflow[open]) {
+    grid-template-areas:
+      'name status'
+      'addr addr'
+      'time time';
+  }
+
+  .server-choice-row:has(.server-overflow[open]) > .server-choice-time {
+    justify-content: space-between;
+    padding-left: 30px;
+  }
+}
+
 @media (max-width: 760px) {
   .ops-shell,
   .site-footer {
@@ -152,58 +205,6 @@
     text-align: right;
   }
 
-  /* Server rows become two lines: identity and state, then endpoint and time. */
-  .server-list-head {
-    display: none;
-  }
-
-  .server-choice-row {
-    column-gap: var(--s-3);
-    grid-template-areas:
-      'name status'
-      'addr time';
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding-block: var(--s-2);
-    row-gap: 0;
-  }
-
-  .server-choice-row > .server-choice {
-    grid-area: name;
-  }
-
-  .server-choice-row > .server-choice-status {
-    grid-area: status;
-    justify-content: flex-end;
-  }
-
-  .server-choice-row > .server-choice-endpoint {
-    grid-area: addr;
-    padding-left: 30px;
-    white-space: nowrap;
-  }
-
-  .server-choice-row > .server-choice-time {
-    column-gap: var(--s-2);
-    grid-area: time;
-    justify-content: flex-end;
-  }
-
-  .server-choice-time-value {
-    font-size: var(--fs-micro);
-  }
-
-  .server-choice-row:has(.server-overflow[open]) {
-    grid-template-areas:
-      'name status'
-      'addr addr'
-      'time time';
-  }
-
-  .server-choice-row:has(.server-overflow[open]) > .server-choice-time {
-    justify-content: space-between;
-    padding-left: 30px;
-  }
-
   .fleet-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -277,16 +278,40 @@
 
   .player-header-tools .form-control {
     flex: 1;
+    min-width: 0;
     width: auto;
   }
 
-  .player-list-head {
+  /* At the bottom they would cover the field and button in use. */
+  #cs-toast-container {
+    bottom: auto;
+    top: var(--s-4);
+  }
+
+  .player-list-head,
+  #user-table :is(th, td):first-child:not([colspan]) {
     display: none;
   }
 
-  .player-row {
+  #user-table {
+    min-width: 0;
+  }
+
+  #user-table :is(th, td) {
+    padding-inline: var(--s-2);
+  }
+
+  /* Only names can be long; other words stay whole. */
+  #user-table td:nth-child(2) {
+    overflow-wrap: anywhere;
+  }
+
+  .player-table {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--s-2);
+  }
+
+  .player-row {
+    row-gap: var(--s-2);
     padding-block: var(--s-3);
   }
 
@@ -320,15 +345,6 @@
     padding-inline: var(--s-3);
   }
 
-  #manage-panel-match .panel {
-    padding: var(--s-4) var(--s-3);
-  }
-
-  #manage-panel-match .panel-header {
-    margin: calc(var(--s-4) * -1) calc(var(--s-3) * -1) var(--s-4);
-    padding-inline: var(--s-3);
-  }
-
   .btn-grid {
     gap: var(--s-1);
   }
@@ -338,8 +354,15 @@
     padding-inline: var(--s-1);
   }
 
-  .btn-grid.cols-2:has(> .btn-pair) {
-    grid-template-columns: minmax(0, 1fr);
+  /* Four or more values take a line of their own. */
+  .segmented:has(.btn:nth-child(4)) {
+    flex: 1 0 100%;
+  }
+
+  .segmented:has(.btn:nth-child(4)) .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: var(--s-2);
   }
 
   .command-palette {
@@ -453,8 +476,7 @@
 }
 
 @media (max-width: 360px) {
-  .btn-grid.cols-4,
-  .btn-grid.cols-5 {
+  .btn-grid.cols-4 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

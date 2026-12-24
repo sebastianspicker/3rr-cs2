@@ -3,11 +3,7 @@ import type { Request, Response } from 'express';
 import type Database from 'better-sqlite3';
 import { executionContext } from '../../shared/executionContext';
 import { parseServerId } from './parseServerId';
-import {
-  createServerAccessRepository,
-  selectAccessibleServerSql,
-  selectAccessibleServersSql,
-} from './repository';
+import { createServerAccessRepository } from './repository';
 
 function requireServerId(req: Request, res: Response): string | null {
   const sid = parseServerId(req.body?.server_id);
@@ -64,18 +60,11 @@ export function createServerAccess(db: Database.Database) {
     return tagRequestServer(sid);
   }
 
-  function renderManageResponse(res: Response): void {
-    res.render('manage');
-  }
-
   return {
     authenticatedUserId,
-    renderManageResponse,
     requireServerId,
     requireAuthorizedServerId,
     requireAuthorizedServerIdParam,
-    selectAccessibleServerSql,
-    selectAccessibleServersSql,
   };
 }
 

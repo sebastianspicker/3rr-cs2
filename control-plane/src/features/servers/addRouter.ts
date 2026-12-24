@@ -1,14 +1,16 @@
 /** Add-server page and API, including validation, ownership capacity, and RCON setup. */
 import express from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { rateLimitClientKey } from '../../shared/clientAddress';
 import type Database from 'better-sqlite3';
 import type { RequestHandler } from 'express';
 import logger from '../../infrastructure/logging';
 import {
-  isValidServerHostResolved,
-  serverHostRejection,
+  canonicalServerHost,
+  connectFailureText,
+  resolveServerHost,
+  type RconConnectFailure,
   type RconManager,
 } from '../../integrations/rcon';
 import { makeRateLimitStore, type RedisClient } from '../../infrastructure/redis';
@@ -31,7 +33,7 @@ export function createServerAddRouter(
   const repository = createServersRepository(db);
 
   const AddServerBodySchema = z.object({
-    server_ip: z.string().min(1),
+    server_ip: z.string().trim().min(1).transform(canonicalServerHost),
     server_port: z
       .union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
       .pipe(
@@ -41,7 +43,7 @@ export function createServerAddRouter(
           .min(1, 'server_port must be an integer between 1 and 65535')
           .max(65535, 'server_port must be an integer between 1 and 65535')
       ),
-    // rcon-srcds sends ASCII; control characters such as CR/LF have no place in a password.
+    // Printable ASCII only: control characters such as CR/LF have no place in a password.
     rcon_password: z
       .string()
       .min(1)
@@ -59,6 +61,11 @@ export function createServerAddRouter(
     store: makeRateLimitStore(redisClient, 'add-server'),
   });
 
+  const HOST_REJECTION_ERRORS = {
+    invalid: 'server_ip must be a valid IPv4/IPv6 address or hostname',
+    blocked: 'server_ip is, or resolves to, a blocked local/control IP address',
+    unresolved: 'server_ip could not be resolved; check the host name',
+  } as const;
   const RCON_CONNECT_FAILED_ERROR =
     'Server saved, but the panel could not establish an authenticated RCON connection';
 
@@ -85,40 +92,20 @@ export function createServerAddRouter(
       response.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' });
       return null;
     }
-    const rejection = serverHostRejection(parsed.data.server_ip);
-    if (rejection) {
-      response.status(400).json({
-        error:
-          rejection === 'blocked'
-            ? 'server_ip is a blocked local/control IP address'
-            : 'server_ip must be a valid IPv4/IPv6 address or hostname',
-      });
-      return null;
-    }
-    if (!(await isValidServerHostResolved(parsed.data.server_ip))) {
-      response.status(400).json({
-        error: 'server_ip must not resolve to a blocked local/control IP address',
-      });
+    const resolved = await resolveServerHost(parsed.data.server_ip);
+    if ('rejection' in resolved) {
+      response.status(400).json({ error: HOST_REJECTION_ERRORS[resolved.rejection] });
       return null;
     }
     return parsed.data;
   }
 
-  async function canAuthenticateServer(
-    input: AddServerData,
-    existingId: number | undefined
-  ): Promise<boolean> {
-    try {
-      await rcon.probeServer({
-        id: existingId ?? 0,
-        serverIP: input.server_ip,
-        serverPort: input.server_port,
-        rconPassword: input.rcon_password,
-      });
-      return true;
-    } catch {
-      return false;
-    }
+  function probeServer(input: AddServerData): Promise<RconConnectFailure | null> {
+    return rcon.probeServer({
+      serverIP: input.server_ip,
+      serverPort: input.server_port,
+      rconPassword: input.rcon_password,
+    });
   }
 
   async function persistAndConnectAuthenticatedServer(
@@ -156,9 +143,13 @@ export function createServerAddRouter(
       if (repository.ownerCannotAddServer(ownerId, existing?.id)) {
         return res.status(400).json({ error: 'Maximum server limit reached' });
       }
-      if (!(await canAuthenticateServer(input, existing?.id))) {
+      const failure = await probeServer(input);
+      if (failure) {
         return res.status(400).json({
-          error: 'Unable to authenticate to the server with the provided RCON credentials',
+          error:
+            failure === 'auth_rejected'
+              ? 'Unable to authenticate to the server with the provided RCON credentials'
+              : `${connectFailureText(failure)}. Check address and port.`,
         });
       }
       const outcome = await persistAndConnectAuthenticatedServer(input, ownerId);

@@ -1,37 +1,63 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034 # State is shared with the other updater libraries.
 # Runtime validation, logging, and cleanup helpers for 3rr-update.
 
-log() {
-    local ts level msg
-    if [ "$LOG_LEVEL" = "quiet" ]; then
-        case "$*" in
-            ERROR:* | *ERROR* | WARNING:* | *WARNING*) ;;
-            *) return 0 ;;
-        esac
-    fi
-    ts=$(date +"%Y-%m-%d %H:%M:%S")
+# Where log lines go. 3rr-update.sh points this at a copy of its own stdout, so that
+# messages are not lost while the output of a command is redirected.
+LOG_FD=1
+
+emit_log() {
+    local level msg
     level="INFO"
     case "$*" in
-        ERROR:* | *ERROR*) level="ERROR" ;;
-        WARNING:* | *WARNING*) level="WARN" ;;
+        *ERROR*) level="ERROR" ;;
+        *WARNING*) level="WARN" ;;
     esac
-    msg="[$ts] [$level] $*"
+    msg="[$(date +"%Y-%m-%d %H:%M:%S")] [$level] $*"
 
     # Always emit to stdout for journald/cron capture; best-effort append to logfile.
-    printf '%s\n' "$msg"
+    # A reader that went away, as in "| head", must not end the run.
+    printf '%s\n' "$msg" 1>&"$LOG_FD" 2> /dev/null || true
     if [ "$LOGFILE_READY" -eq 1 ]; then
         printf '%s\n' "$msg" >> "$LOGFILE" 2> /dev/null || true
     fi
 }
 
-# Read from stdin to avoid ARG_MAX when logging large output (e.g. SteamCMD).
-# Call only with stdin connected (e.g. log_multiline "prefix" < file or ... | log_multiline "prefix").
+log() {
+    if [ "$LOG_LEVEL" = "quiet" ]; then
+        case "$*" in
+            *ERROR* | *WARNING*) ;;
+            *) return 0 ;;
+        esac
+    fi
+    emit_log "$@"
+}
+
+# Logs stdin, one entry per line: log_multiline "prefix" < file. With "all" as second
+# argument the quiet level drops nothing. One awk for the block, because this runs
+# while the server is down.
 log_multiline() {
-    local prefix line
-    prefix="${1:-}"
-    while IFS= read -r line || [ -n "$line" ]; do
-        log "${prefix}${line}"
-    done
+    local every target
+    every=0
+    if [ "$LOG_LEVEL" != "quiet" ] || [ "${2:-}" = "all" ]; then
+        every=1
+    fi
+    target=""
+    if [ "$LOGFILE_READY" -eq 1 ]; then
+        target="$LOGFILE"
+    fi
+    LINE_TIME="$(date +"%Y-%m-%d %H:%M:%S")" LINE_PREFIX="${1:-}" LINE_TARGET="$target" \
+        awk -v every="$every" '
+            {
+                level = "INFO"
+                if ($0 ~ /ERROR|Error!/) level = "ERROR"
+                else if ($0 ~ /WARNING/) level = "WARN"
+                if (!every && level == "INFO") next
+                line = "[" ENVIRON["LINE_TIME"] "] [" level "] " ENVIRON["LINE_PREFIX"] $0
+                if (ENVIRON["LINE_TARGET"] != "") print line >> (ENVIRON["LINE_TARGET"])
+                print line
+            }
+        ' 1>&"$LOG_FD" 2> /dev/null || true
 }
 
 warn_removed_config_keys() {
@@ -88,7 +114,6 @@ resolve_steam_home() {
     if [ ! -d "$home" ]; then
         exit_with_error "Home directory of user 'steam' does not exist: $home"
     fi
-    # shellcheck disable=SC2034 # Consumed by run_as_steam in operations.sh.
     STEAM_HOME="$home"
 }
 
@@ -108,7 +133,8 @@ require_gnu_timeout() {
 
 # Call after require_root so validation failures can use exit_with_error.
 validate_lockdir_config() {
-    if [ "$LOCKDIR" = "/" ] || [[ "$LOCKDIR" =~ ^/+$ ]]; then
+    require_absolute_path LOCKDIR "$LOCKDIR"
+    if [[ "$LOCKDIR" =~ ^/+$ ]]; then
         exit_with_error "LOCKDIR must not be root (/). Use a subdirectory, e.g. /run/3rr-update.lock"
     fi
     if [[ "$LOCKDIR" == *".."* ]]; then
@@ -120,28 +146,50 @@ validate_lockdir_config() {
     if [ -e "$LOCKDIR" ] && [ ! -d "$LOCKDIR" ]; then
         exit_with_error "Lock path exists but is not a directory (stale file?). Remove it: $LOCKDIR"
     fi
+    # The systemd unit has its own /tmp, so a lock there would not stop a manual run.
+    if is_root_user && [[ "$LOCKDIR" =~ ^(/private)?(/var)?/+tmp/ ]]; then
+        exit_with_error "LOCKDIR must not be below /tmp or /var/tmp: $LOCKDIR"
+    fi
+    if [ ! -d "$(dirname "$LOCKDIR")" ]; then
+        exit_with_error "The parent directory of LOCKDIR does not exist: $LOCKDIR"
+    fi
+    # The lock guard and the restore marker lie beside the lock, so nobody else may write there.
+    require_secure_path "$(dirname "$LOCKDIR")" "Parent directory of LOCKDIR"
+    require_secure_ancestors "$LOCKDIR" "Lock directory"
+}
+
+require_absolute_path() {
+    if [[ "$2" != /* ]]; then
+        exit_with_error "$1 must be an absolute path. Current: $2"
+    fi
+}
+
+# Decimal without leading zeros and short enough for shell arithmetic: "08" is an
+# invalid octal number, and a value that overflows would pass every comparison.
+is_plain_number() {
+    [[ "$1" =~ ^(0|[1-9][0-9]{0,11})$ ]]
 }
 
 validate_numeric_timing_config() {
-    if ! [[ "$REQUIRED_SPACE" =~ ^[0-9]+$ ]]; then
+    if ! is_plain_number "$REQUIRED_SPACE"; then
         exit_with_error "REQUIRED_SPACE must be a non-negative integer (KB). Current: $REQUIRED_SPACE"
     fi
-    if ! [[ "$MAX_ATTEMPTS" =~ ^[0-9]+$ ]] || [ "$MAX_ATTEMPTS" -lt 1 ]; then
+    if ! is_plain_number "$MAX_ATTEMPTS" || [ "$MAX_ATTEMPTS" -lt 1 ]; then
         exit_with_error "MAX_ATTEMPTS must be a positive integer. Current: $MAX_ATTEMPTS"
     fi
-    if ! [[ "$SLEEP_SECS" =~ ^[0-9]+$ ]] || [ "$SLEEP_SECS" -lt 0 ]; then
+    if ! is_plain_number "$SLEEP_SECS"; then
         exit_with_error "SLEEP_SECS must be a non-negative integer. Current: $SLEEP_SECS"
     fi
     if [ "$SLEEP_SECS" -gt 3600 ]; then
         exit_with_error "SLEEP_SECS must be at most 3600 (1 hour). Current: $SLEEP_SECS"
     fi
-    if ! [[ "$STEAMCMD_TIMEOUT_SECS" =~ ^[0-9]+$ ]] || [ "$STEAMCMD_TIMEOUT_SECS" -lt 1 ]; then
+    if ! is_plain_number "$STEAMCMD_TIMEOUT_SECS" || [ "$STEAMCMD_TIMEOUT_SECS" -lt 1 ]; then
         exit_with_error "STEAMCMD_TIMEOUT_SECS must be a positive integer. Current: $STEAMCMD_TIMEOUT_SECS"
     fi
     if [ "$STEAMCMD_TIMEOUT_SECS" -gt 86400 ]; then
         exit_with_error "STEAMCMD_TIMEOUT_SECS must be at most 86400 (24 hours). Current: $STEAMCMD_TIMEOUT_SECS"
     fi
-    if ! [[ "$SYSTEMCTL_TIMEOUT_SECS" =~ ^[0-9]+$ ]] || [ "$SYSTEMCTL_TIMEOUT_SECS" -lt 1 ]; then
+    if ! is_plain_number "$SYSTEMCTL_TIMEOUT_SECS" || [ "$SYSTEMCTL_TIMEOUT_SECS" -lt 1 ]; then
         exit_with_error "SYSTEMCTL_TIMEOUT_SECS must be a positive integer. Current: $SYSTEMCTL_TIMEOUT_SECS"
     fi
     if [ "$SYSTEMCTL_TIMEOUT_SECS" -gt 3600 ]; then
@@ -150,7 +198,7 @@ validate_numeric_timing_config() {
     if [ "$MAX_ATTEMPTS" -gt 100 ]; then
         exit_with_error "MAX_ATTEMPTS must be at most 100. Current: $MAX_ATTEMPTS"
     fi
-    if ! [[ "${CS2_APP_ID:-}" =~ ^[0-9]+$ ]]; then
+    if ! is_plain_number "${CS2_APP_ID:-}"; then
         exit_with_error "CS2_APP_ID must be a numeric app id (e.g. 730). Current: $CS2_APP_ID"
     fi
 }
@@ -178,7 +226,8 @@ validate_mode_config() {
 }
 
 validate_logfile_config() {
-    if [ "$LOGFILE" = "/" ] || [[ "$LOGFILE" =~ ^/+$ ]]; then
+    require_absolute_path LOGFILE "$LOGFILE"
+    if [[ "$LOGFILE" =~ ^/+$ ]]; then
         exit_with_error "LOGFILE must not be root (/). Use a file path, e.g. /var/lib/3rr/update.log"
     fi
     if [[ "$LOGFILE" == *".."* ]]; then
@@ -193,16 +242,18 @@ validate_logfile_config() {
 }
 
 validate_runtime_path_config() {
-    # Prefer a user or log directory; avoid system paths (e.g. under /etc).
+    require_absolute_path CS2_DIR "${CS2_DIR:-}"
+    require_absolute_path STEAMCMD "${STEAMCMD:-}"
     if [[ "${CS2_DIR:-}" == *".."* ]]; then
         exit_with_error "CS2_DIR must not contain '..': $CS2_DIR"
     fi
     if [ -z "${SERVICE_NAME:-}" ]; then
         exit_with_error "SERVICE_NAME must not be empty."
     fi
-    # systemd unit names: alphanumeric, dot, hyphen, underscore, @
-    if ! [[ "${SERVICE_NAME}" =~ ^[a-zA-Z0-9_.@-]+$ ]]; then
-        exit_with_error "SERVICE_NAME must contain only safe unit name characters [a-zA-Z0-9_.@-]. Current: $SERVICE_NAME"
+    # systemd unit names: alphanumeric, dot, hyphen, underscore, @. The first character
+    # must not make systemctl read the name as an option.
+    if ! [[ "${SERVICE_NAME}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$ ]]; then
+        exit_with_error "SERVICE_NAME must start with a letter or digit and contain only [a-zA-Z0-9_.@-]. Current: $SERVICE_NAME"
     fi
     if [[ "${STEAMCMD:-}" == *".."* ]]; then
         exit_with_error "STEAMCMD must not contain '..': $STEAMCMD"
@@ -226,7 +277,7 @@ path_mode() {
         printf '%s' "$mode"
         return 0
     fi
-    mode=$(stat -f '%Lp' "$path" 2> /dev/null || true)
+    mode=$(stat -f '%Mp%Lp' "$path" 2> /dev/null || true)
     printf '%s' "$mode"
 }
 
@@ -259,7 +310,8 @@ path_mtime() {
     printf '%s' "$mtime"
 }
 
-require_secure_log_path() {
+# Root must not act on files that another account can change.
+require_secure_path() {
     local path kind owner_uid current_uid mode mode_value
     path="$1"
     kind="$2"
@@ -282,37 +334,54 @@ require_secure_log_path() {
     fi
 }
 
-require_secure_log_ancestors() {
-    local child ancestor owner_uid child_owner_uid current_uid mode mode_value
+require_secure_ancestors() {
+    local child kind ancestor owner_uid child_owner_uid current_uid mode mode_value
     child="$1"
+    kind="$2"
     ancestor=$(dirname "$child")
     current_uid="${EUID:-$(id -u)}"
 
     while [ "$ancestor" != "$child" ]; do
         if [ -L "$ancestor" ]; then
-            exit_with_error "Log path ancestor must not be a symlink: $ancestor"
+            exit_with_error "$kind ancestor must not be a symlink: $ancestor"
         fi
         owner_uid="$(path_owner_uid "$ancestor")"
         if [ -z "$owner_uid" ] || { [ "$owner_uid" != "0" ] && [ "$owner_uid" != "$current_uid" ]; }; then
-            exit_with_error "Log path ancestor must be owned by root or uid $current_uid: $ancestor"
+            exit_with_error "$kind ancestor must be owned by root or uid $current_uid: $ancestor"
         fi
         mode="$(path_mode "$ancestor")"
         if ! [[ "$mode" =~ ^[0-7]+$ ]]; then
-            exit_with_error "Failed to inspect permissions for log path ancestor: $ancestor"
+            exit_with_error "Failed to inspect permissions for $kind ancestor: $ancestor"
         fi
         mode_value=$((0$mode))
         if [ "$((mode_value & 0022))" -ne 0 ]; then
             if [ "$((mode_value & 01000))" -eq 0 ]; then
-                exit_with_error "Log path ancestor must not be group- or world-writable: $ancestor"
+                exit_with_error "$kind ancestor must not be group- or world-writable: $ancestor"
             fi
             child_owner_uid="$(path_owner_uid "$child")"
-            if [ -z "$child_owner_uid" ] || { [ "$child_owner_uid" != "0" ] && [ "$child_owner_uid" != "$current_uid" ]; }; then
-                exit_with_error "Sticky log path ancestor does not protect its child: $ancestor"
+            if [ ! -e "$child" ]; then
+                : # Created later without following links; a foreign owner is refused then.
+            elif [ -z "$child_owner_uid" ] || { [ "$child_owner_uid" != "0" ] && [ "$child_owner_uid" != "$current_uid" ]; }; then
+                exit_with_error "Sticky $kind ancestor does not protect its child: $ancestor"
             fi
         fi
         child="$ancestor"
         ancestor=$(dirname "$child")
     done
+}
+
+# The config file names the service that root stops and the paths that root writes.
+# Sets CONFIG_FILE to the checked path without symlinks.
+require_trusted_config_file() {
+    local dir
+    if [ -L "$CONFIG_FILE" ]; then
+        exit_with_error "Config file must not be a symlink: $CONFIG_FILE"
+    fi
+    dir="$(cd "$(dirname "$CONFIG_FILE")" 2> /dev/null && pwd -P)" \
+        || exit_with_error "Config file directory is not accessible: $CONFIG_FILE"
+    CONFIG_FILE="${dir%/}/$(basename "$CONFIG_FILE")"
+    require_secure_path "$CONFIG_FILE" "Config file"
+    require_secure_ancestors "$CONFIG_FILE" "Config file"
 }
 
 ensure_logfile_writable() {
@@ -323,13 +392,13 @@ ensure_logfile_writable() {
         if [ ! -d "$parent" ]; then
             exit_with_error "Log directory parent does not exist: $parent"
         fi
-        require_secure_log_path "$parent" "Log directory parent"
-        require_secure_log_ancestors "$parent"
+        require_secure_path "$parent" "Log directory parent"
+        require_secure_ancestors "$parent" "Log path"
         mkdir "$logdir" || exit_with_error "Failed to create log directory: $logdir"
         chmod 0750 "$logdir" || exit_with_error "Failed to secure log directory: $logdir"
     fi
-    require_secure_log_path "$logdir" "Log directory"
-    require_secure_log_ancestors "$logdir"
+    require_secure_path "$logdir" "Log directory"
+    require_secure_ancestors "$logdir" "Log path"
 
     if [ ! -e "$LOGFILE" ]; then
         (umask 027 && set -o noclobber && : > "$LOGFILE") 2> /dev/null \
@@ -339,7 +408,7 @@ ensure_logfile_writable() {
     if [ ! -f "$LOGFILE" ]; then
         exit_with_error "LOGFILE must be a regular file path: $LOGFILE"
     fi
-    require_secure_log_path "$LOGFILE" "Log file"
+    require_secure_path "$LOGFILE" "Log file"
 
     : >> "$LOGFILE" || exit_with_error "Log file is not writable: $LOGFILE"
     LOGFILE_READY=1
@@ -360,11 +429,40 @@ sleep_s() {
 exit_with_error() {
     log "ERROR: $*"
     cleanup
+    # The lock is gone now; a second cleanup could touch the marker of another run.
+    trap - EXIT
     exit 1
+}
+
+# The marker outlives a run that is killed, so the next one knows that the server is
+# down because of an update. /run is emptied at boot, when systemd starts the unit.
+restore_marker_path() {
+    printf '%s.%s.restore' "${LOCKDIR%/}" "$SERVICE_NAME"
+}
+
+write_restore_marker() {
+    local marker
+    marker="$(restore_marker_path)"
+    rm -f "$marker" 2> /dev/null || true
+    # Set first: a signal during the write must not leave a marker behind.
+    RESTORE_MARKER_SET=1
+    (set -o noclobber && printf '%s\n' "$SERVICE_NAME" > "$marker") 2> /dev/null \
+        || exit_with_error "Failed to write $marker; not stopping $SERVICE_NAME without it."
+}
+
+remove_restore_marker() {
+    rm -f "$(restore_marker_path)" 2> /dev/null || true
+    RESTORE_MARKER_SET=0
 }
 
 restore_service_if_needed() {
     if [ "$SERVICE_STOPPED_BY_UPDATER" -ne 1 ]; then
+        # Started, but the run ended before it was confirmed. If it runs, systemd looks
+        # after it from here; a marker would undo a later deliberate stop.
+        if [ "$RESTORE_MARKER_SET" -eq 1 ] \
+            && run_systemctl_with_timeout is-active --quiet "$SERVICE_NAME"; then
+            remove_restore_marker
+        fi
         return 0
     fi
 
@@ -375,26 +473,24 @@ restore_service_if_needed() {
         log "ERROR: Cannot restore $SERVICE_NAME because systemctl is unavailable."
         return 1
     fi
-    if retry_systemctl start && wait_for_service_active; then
+    if retry_systemctl start && wait_for_service_active && service_keeps_running; then
+        remove_restore_marker
         log "$SERVICE_NAME restoration confirmed active."
         return 0
     fi
 
-    log "ERROR: Failed to restore $SERVICE_NAME before updater exit."
+    log "ERROR: Failed to restore $SERVICE_NAME before updater exit. The next run tries again; remove $(restore_marker_path) if it shall stay stopped."
     return 1
 }
 
-remove_update_output_temp() {
-    if [ -n "$TMP_UPDATE_OUTPUT" ] && [ -f "$TMP_UPDATE_OUTPUT" ]; then
-        rm -f "$TMP_UPDATE_OUTPUT"
-        TMP_UPDATE_OUTPUT=""
-    fi
-}
-
-remove_remote_buildid_temp() {
-    if [ -n "$TMP_GET_REMOTE_BUILDID" ] && [ -f "$TMP_GET_REMOTE_BUILDID" ]; then
-        rm -f "$TMP_GET_REMOTE_BUILDID"
-        TMP_GET_REMOTE_BUILDID=""
+# The output of an interrupted SteamCMD call explains the interruption; keep it.
+remove_steamcmd_output() {
+    if [ -n "$TMP_STEAMCMD_OUTPUT" ] && [ -f "$TMP_STEAMCMD_OUTPUT" ]; then
+        if [ "$STEAMCMD_OUTPUT_PENDING" -eq 1 ]; then
+            log_multiline "steamcmd: " < "$TMP_STEAMCMD_OUTPUT"
+        fi
+        rm -f "$TMP_STEAMCMD_OUTPUT"
+        TMP_STEAMCMD_OUTPUT=""
     fi
 }
 
@@ -426,16 +522,27 @@ release_cleanup_lock() {
 }
 
 cleanup() {
+    # From here on a signal must not cut the restoration short, nor end a sleep that
+    # Ctrl-C reaches directly. Every call is time-limited.
+    trap '' INT TERM HUP
     if [ "$CLEANUP_RUNNING" -eq 1 ]; then
         return 0
     fi
     CLEANUP_RUNNING=1
 
     # Restore availability before releasing the single-updater lock.
+    stop_steamcmd
     restore_service_if_needed || true
-    remove_update_output_temp
-    remove_remote_buildid_temp
+    remove_steamcmd_output
     remove_lock_metadata
     release_cleanup_lock
     CLEANUP_RUNNING=0
+}
+
+handle_signal() {
+    trap '' INT TERM HUP
+    log "WARNING: Received $1; stopping updater safely."
+    cleanup
+    trap - EXIT
+    exit "$2"
 }

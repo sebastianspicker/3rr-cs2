@@ -68,7 +68,7 @@ export function createMatchBackupRoutes(
     factories.makeBodyCmdRoute(
       'restore-round',
       RestoreRoundBodySchema,
-      ({ round_number }) => `css_matchzy_restore ${round_number}`,
+      ({ round_number }) => `css_restore ${round_number}`,
       () => 'Round restore command sent.'
     )
   );

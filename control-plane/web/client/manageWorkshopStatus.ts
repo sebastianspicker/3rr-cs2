@@ -1,23 +1,26 @@
 /** Renders asynchronous workshop and backup status, including incomplete observations. */
 import {
+  showToast,
+  restoreFocus,
+  ApiError,
+  withLoading,
+  runAction,
+  toastError,
   fetchJson,
   sendPostRequest,
-  showToast,
-  toastError,
-  showConfirm,
-  withLoading,
 } from './common';
 import {
+  buttonOf,
+  confirmAction,
   el,
-  formatObserved,
   on,
-  setMessage,
   setText,
   type LiveStatusResponse,
   type WorkshopFavorite,
   type WorkshopFavoritesResponse,
 } from './manageShared';
 import { setSessionRefresh } from './sessionFlow';
+import { renderStatusStale } from './manageLiveStatusRenderers';
 import { renderLiveStatus } from './manageLiveStatusView';
 import { restoreRoundFromInput } from './manageWorkshopHelpers';
 import {
@@ -26,19 +29,13 @@ import {
   saveWorkshopFavorite,
   type FavoriteActionContext,
 } from './manageWorkshopActions';
-
-interface BackupListResponse {
-  message: string;
-  backup_state?: 'listed' | 'none' | 'unknown';
-  raw_output?: string;
-}
+import { formatTime } from './time';
 
 export function initBackups(serverId: string): void {
   on('#list_backups', 'click', (event) => {
-    const button = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
-    withLoading(button, () =>
+    withLoading(buttonOf(event), () =>
       sendPostRequest('/api/list-backups', { server_id: serverId })
-        .then((d: BackupListResponse) => {
+        .then((d) => {
           const box = el<HTMLElement>('#backup-list-result');
           if (!box) {
             showToast(d.message, 'info');
@@ -58,51 +55,44 @@ export function initBackups(serverId: string): void {
         .catch(toastError('List backups failed.'))
     );
   });
-  on('#restore_latest_backup', 'click', () => {
-    void showConfirm('Restore latest backup?').then((confirmed) => {
-      if (!confirmed) return;
-      void sendPostRequest('/api/restore-latest-backup', { server_id: serverId })
-        .then((d) => {
-          showToast(d.message, 'success');
-        })
-        .catch(toastError('Restore latest failed.'));
+  on('#restore_latest_backup', 'click', (event) => {
+    const button = buttonOf(event);
+    void confirmAction('Restore the latest round backup on', button).then((confirmed) => {
+      if (confirmed) runAction(button, '/api/restore-latest-backup', { server_id: serverId });
     });
   });
-  on('#restore_backup', 'click', () => {
-    const row = el<HTMLElement>('#restore_backup_row');
-    if (!row) return;
-    row.hidden = !row.hidden;
-    if (!row.hidden) {
-      const input = el<HTMLInputElement>('#restore_round_input');
-      if (input) {
-        input.focus();
-        input.value = '';
-      }
-    }
+
+  const openButton = el<HTMLButtonElement>('#restore_backup');
+  const row = el<HTMLElement>('#restore_backup_row');
+  const input = el<HTMLInputElement>('#restore_round_input');
+  const submit = el<HTMLButtonElement>('#restore_round_submit');
+  function showRestoreRow(visible: boolean): void {
+    if (row) row.hidden = !visible;
+    openButton?.setAttribute('aria-expanded', String(visible));
+    if (visible && input) input.value = '';
+    if (visible) input?.focus();
+    else restoreFocus(openButton, row);
+  }
+  openButton?.addEventListener('click', () => showRestoreRow(Boolean(row?.hidden)));
+  on('#restore_round_cancel', 'click', () => showRestoreRow(false));
+  input?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    submit?.click();
   });
-  on('#restore_round_cancel', 'click', () => {
-    const row = el<HTMLElement>('#restore_backup_row');
-    if (row) row.hidden = true;
-  });
-  el('#restore_round_input')?.addEventListener('keydown', (e) => {
-    if ((e as KeyboardEvent).key === 'Enter') {
-      e.preventDefault();
-      el<HTMLButtonElement>('#restore_round_submit')?.click();
-    }
-  });
-  on('#restore_round_submit', 'click', () => {
-    const n = restoreRoundFromInput(el<HTMLInputElement>('#restore_round_input')?.value ?? '');
-    if (n === null) {
-      showToast('Invalid round number (1–99)', 'error');
+  submit?.addEventListener('click', () => {
+    const round = restoreRoundFromInput(input?.value ?? '');
+    if (round === null) {
+      showToast('Enter a round number from 1 to 99.', 'info');
+      input?.focus();
       return;
     }
-    void sendPostRequest('/api/restore-round', { server_id: serverId, round_number: n })
-      .then((d) => {
-        showToast(d.message, 'success');
-      })
-      .catch(toastError('Restore failed.'));
-    const row = el<HTMLElement>('#restore_backup_row');
-    if (row) row.hidden = true;
+    void confirmAction(`Restore round ${round} on`, submit).then((confirmed) => {
+      if (!confirmed) return;
+      runAction(submit, '/api/restore-round', { server_id: serverId, round_number: round }, () =>
+        showRestoreRow(false)
+      );
+    });
   });
 }
 
@@ -111,22 +101,27 @@ export function initWorkshopMap(serverId: string): void {
   const favoriteNameInput = el<HTMLInputElement>('#favoriteWorkshopName');
   const favoriteIdInput = el<HTMLInputElement>('#favoriteWorkshopId');
   const favoriteSaveButton = el<HTMLButtonElement>('#addWorkshopFavorite');
+  const favoriteCancelButton = el<HTMLButtonElement>('#cancelWorkshopFavorite');
   const editingState: { value: number | null } = { value: null };
 
-  function resetFavoriteForm(): void {
+  function resetFavoriteForm(keepInput = false): void {
     editingState.value = null;
-    if (favoriteNameInput) favoriteNameInput.value = '';
-    if (favoriteIdInput) favoriteIdInput.value = '';
+    if (favoriteNameInput && !keepInput) favoriteNameInput.value = '';
+    if (favoriteIdInput && !keepInput) favoriteIdInput.value = '';
     if (favoriteSaveButton) favoriteSaveButton.textContent = 'Save';
+    if (favoriteCancelButton) favoriteCancelButton.hidden = true;
   }
 
-  function renderFavorites(favorites: WorkshopFavorite[]): void {
+  /** `null`: the list could not be loaded, which is not the same as an empty one. */
+  function renderFavorites(favorites: WorkshopFavorite[] | null): void {
     if (!favoritesList) return;
     favoritesList.replaceChildren();
-    if (!favorites.length) {
+    if (!favorites?.length) {
       const empty = document.createElement('p');
       empty.className = 'empty-state';
-      empty.textContent = 'No saved workshop favorites for this server.';
+      empty.textContent = favorites
+        ? 'No saved workshop favorites for this server.'
+        : 'Favorites could not be loaded.';
       favoritesList.appendChild(empty);
       return;
     }
@@ -141,15 +136,15 @@ export function initWorkshopMap(serverId: string): void {
       title.textContent = favorite.name;
       const meta = document.createElement('div');
       meta.className = 'compact-row-meta';
-      meta.textContent = `Workshop ${favorite.workshop_id} · updated ${formatObserved(favorite.updated_at)}`;
+      meta.textContent = `Workshop ${favorite.workshop_id} · updated ${formatTime(favorite.updated_at)}`;
       main.append(title, meta);
 
       const actions = document.createElement('div');
       actions.className = 'row-actions';
       const favoriteActions = [
-        ['launch', 'Load', 'btn-primary'],
+        ['launch', 'Load', 'btn-secondary'],
         ['edit', 'Edit', 'btn-secondary'],
-        ['delete', 'Delete', 'btn-danger-outline'],
+        ['delete', 'Delete', 'btn-danger'],
       ] as const;
       favoriteActions.forEach(([action, label, klass]) => {
         const button = document.createElement('button');
@@ -175,7 +170,7 @@ export function initWorkshopMap(serverId: string): void {
       );
       renderFavorites(data.favorites);
     } catch (err) {
-      renderFavorites([]);
+      renderFavorites(null);
       showToast(err instanceof Error ? err.message : 'Failed to load favorites.', 'error');
     }
   }
@@ -185,21 +180,27 @@ export function initWorkshopMap(serverId: string): void {
     nameInput: favoriteNameInput,
     idInput: favoriteIdInput,
     saveButton: favoriteSaveButton,
+    cancelButton: favoriteCancelButton,
     editingState,
     reset: resetFavoriteForm,
     reload: loadFavorites,
   };
 
-  on('#loadWorkshopMap', 'click', () => {
-    void loadWorkshopMap(serverId);
+  on('#loadWorkshopMap', 'click', (event) => {
+    void loadWorkshopMap(serverId, buttonOf(event));
   });
 
   on('#addWorkshopFavorite', 'click', () => {
     saveWorkshopFavorite(actionContext);
   });
 
-  on('#refreshWorkshopFavorites', 'click', () => {
-    void loadFavorites();
+  favoriteCancelButton?.addEventListener('click', () => {
+    resetFavoriteForm();
+    favoriteNameInput?.focus();
+  });
+
+  on('#refreshWorkshopFavorites', 'click', (event) => {
+    withLoading(buttonOf(event), loadFavorites);
   });
 
   favoritesList?.addEventListener('click', (event) => {
@@ -208,54 +209,60 @@ export function initWorkshopMap(serverId: string): void {
 
   const COLLECTION_ID_RE = /^\d{5,20}$/;
 
-  on('#loadWorkshopCollection', 'click', () => {
+  on('#loadWorkshopCollection', 'click', (event) => {
+    const button = buttonOf(event);
     const collInput = el<HTMLInputElement>('#workshopCollectionId');
     const raw = collInput?.value.trim() ?? '';
     if (!raw) {
-      showToast('Paste a Workshop Collection ID first.', 'error');
+      showToast('Paste a Workshop Collection ID first.', 'info');
       return;
     }
     if (!COLLECTION_ID_RE.test(raw)) {
       showToast('Collection ID must be 5–20 digits.', 'error');
       return;
     }
-    void showConfirm(`Load workshop collection ${raw}?`).then((confirmed) => {
+    void confirmAction(`Load workshop collection ${raw} on`, button).then((confirmed) => {
       if (!confirmed) return;
-      void sendPostRequest('/api/workshop-collection', { server_id: serverId, collection_id: raw })
-        .then((d) => {
-          showToast(d.message, 'success');
-          if (collInput) collInput.value = '';
-        })
-        .catch(toastError('Workshop collection failed.'));
+      const data = { server_id: serverId, collection_id: raw };
+      runAction(button, '/api/workshop-collection', data, () => {
+        if (collInput?.value.trim() === raw) collInput.value = '';
+      });
     });
   });
 
   void loadFavorites();
 }
 
-export function initLiveStatus(serverId: string): void {
+/** What one status request brought; empty when a newer request replaced it. */
+interface StatusRead {
+  data?: LiveStatusResponse;
+  error?: Error;
+}
+
+/** Polls the server status; returns a refresh that reports its failure to the operator. */
+export function initLiveStatus(serverId: string): () => Promise<void> {
   let liveStatusInterval: ReturnType<typeof setInterval> | undefined;
   let liveStatusGeneration = 0;
-  let stopped = false;
-  let inFlight: Promise<LiveStatusResponse | undefined> | undefined;
+  let serverGone = false;
+  let inFlight: Promise<StatusRead> | undefined;
   let inFlightIsRefresh = false;
   let resumePending = false;
 
-  function fetchLiveStatus(refresh = false): Promise<LiveStatusResponse | undefined> {
-    if (document.hidden || stopped) return Promise.resolve(undefined);
+  function fetchLiveStatus(refresh = false): Promise<StatusRead> {
+    if (document.hidden || serverGone) return Promise.resolve({});
     if (!inFlight) return startLiveStatusLoad(refresh);
     // A poll may answer from the server's cache; an explicit refresh must reach the server.
     if (refresh && !inFlightIsRefresh) return inFlight.then(() => fetchLiveStatus(true));
     return inFlight;
   }
 
-  function startLiveStatusLoad(refresh: boolean): Promise<LiveStatusResponse | undefined> {
+  function startLiveStatusLoad(refresh: boolean): Promise<StatusRead> {
     const promise = loadLiveStatus(refresh);
     inFlight = promise;
     inFlightIsRefresh = refresh;
     void promise.finally(() => {
       if (inFlight === promise) inFlight = undefined;
-      if (resumePending && !document.hidden && !stopped) {
+      if (resumePending && !document.hidden) {
         resumePending = false;
         void fetchLiveStatus();
       }
@@ -263,24 +270,28 @@ export function initLiveStatus(serverId: string): void {
     return promise;
   }
 
-  async function loadLiveStatus(refresh: boolean): Promise<LiveStatusResponse | undefined> {
+  async function loadLiveStatus(refresh: boolean): Promise<StatusRead> {
     const generation = ++liveStatusGeneration;
     try {
       const data = await fetchJson<LiveStatusResponse>(
         `/api/status/${serverId}${refresh ? '?refresh=1' : ''}`
       );
-      if (generation !== liveStatusGeneration) return;
+      if (generation !== liveStatusGeneration) return {};
       renderLiveStatus(data);
-      return data;
+      return { data };
     } catch (err) {
-      if (generation !== liveStatusGeneration) return;
-      setText('live-status-state', 'RCON status stale');
-      setText('live-status-updated', `RCON refresh failed at ${new Date().toLocaleTimeString()}`);
-      setMessage(
-        'live-status-error',
-        err instanceof Error ? err.message : 'Failed to refresh status.'
-      );
+      if (generation !== liveStatusGeneration) return {};
+      const error = err instanceof Error ? err : new Error('Failed to refresh status.');
+      // Deleted, or access taken away: asking again cannot help.
+      serverGone = err instanceof ApiError && [403, 404].includes(err.status);
+      renderStatusStale(error.message, serverGone);
+      return { error };
     }
+  }
+
+  async function refreshStatus(): Promise<void> {
+    const { error } = await fetchLiveStatus(true);
+    if (error) showToast(error.message, 'error');
   }
 
   setSessionRefresh(async () => {
@@ -288,7 +299,8 @@ export function initLiveStatus(serverId: string): void {
     for (let attempt = 0; attempt < 2; attempt++) {
       // A pre-mutation observation must finish before the explicit post-setup read.
       while (inFlight) await inFlight;
-      const data = await fetchLiveStatus(true);
+      const { data, error } = await fetchLiveStatus(true);
+      if (error) throw error;
       if (data || document.hidden) return data;
     }
     return undefined;
@@ -296,7 +308,7 @@ export function initLiveStatus(serverId: string): void {
   void fetchLiveStatus();
   const refreshButton = el<HTMLButtonElement>('#refresh_status');
   refreshButton?.addEventListener('click', () => {
-    void fetchLiveStatus(true);
+    withLoading(refreshButton, refreshStatus);
   });
   // A page opened in a background tab starts polling, with a first fetch, once it is shown.
   if (!document.hidden) {
@@ -304,12 +316,6 @@ export function initLiveStatus(serverId: string): void {
       void fetchLiveStatus();
     }, 30000);
   }
-  window.addEventListener('beforeunload', () => {
-    stopped = true;
-    resumePending = false;
-    ++liveStatusGeneration;
-    clearInterval(liveStatusInterval);
-  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       resumePending = false;
@@ -327,4 +333,5 @@ export function initLiveStatus(serverId: string): void {
       }, 30000);
     }
   });
+  return refreshStatus;
 }

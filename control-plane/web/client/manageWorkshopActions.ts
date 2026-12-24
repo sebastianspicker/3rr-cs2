@@ -1,6 +1,6 @@
 /** Sends workshop mutations only after confirmation and refreshes settled state. */
-import { fetchJson, sendPostRequest, showConfirm, showToast, toastError } from './common';
-import { el, type WorkshopFavoriteResponse } from './manageShared';
+import { fetchJson, runAction, showConfirm, showToast, toastError, withLoading } from './common';
+import { confirmAction, el, type WorkshopFavoriteResponse } from './manageShared';
 import { workshopIdFromInput } from './manageWorkshopHelpers';
 
 export interface FavoriteActionContext {
@@ -8,8 +8,10 @@ export interface FavoriteActionContext {
   nameInput: HTMLInputElement | null;
   idInput: HTMLInputElement | null;
   saveButton: HTMLButtonElement | null;
+  cancelButton: HTMLButtonElement | null;
   editingState: { value: number | null };
-  reset: () => void;
+  /** Ends editing; `keepInput` leaves the fields as they are. */
+  reset: (keepInput?: boolean) => void;
   reload: () => Promise<void>;
 }
 
@@ -35,32 +37,33 @@ function favoriteRequest(
   });
 }
 
-export async function loadWorkshopMap(serverId: string): Promise<void> {
+export async function loadWorkshopMap(
+  serverId: string,
+  button: HTMLButtonElement | null
+): Promise<void> {
   const input = el<HTMLInputElement>('#workshopUrl');
   const raw = input?.value.trim() ?? '';
-  if (!raw) {
-    showToast('Paste a workshop URL first.', 'error');
-    return;
-  }
   const workshopId = workshopIdFromInput(raw);
   if (!workshopId) {
-    showToast('Could not extract workshop ID from URL.', 'error');
+    showToast(
+      raw ? 'No Workshop ID found in this URL.' : 'Paste a Workshop URL first.',
+      raw ? 'error' : 'info'
+    );
+    input?.focus();
     return;
   }
-  if (!(await showConfirm(`Load workshop map ${workshopId}?`))) return;
-  void sendPostRequest('/api/workshop-map', { server_id: serverId, workshop_id: workshopId })
-    .then((data) => {
-      showToast(data.message, 'success');
-      if (input) input.value = '';
-    })
-    .catch(toastError('Workshop map failed.'));
+  if (!(await confirmAction(`Load workshop map ${workshopId} on`, button))) return;
+  const data = { server_id: serverId, workshop_id: workshopId };
+  runAction(button, '/api/workshop-map', data, () => {
+    if (input?.value.trim() === raw) input.value = '';
+  });
 }
 
 export function saveWorkshopFavorite(context: FavoriteActionContext): void {
   const name = inputValue(context.nameInput);
   const workshopId = inputValue(context.idInput);
   if (!name) {
-    showToast('Enter a favorite name.', 'error');
+    showToast('Enter a favorite name.', 'info');
     return;
   }
   if (!/^\d{5,20}$/.test(workshopId)) {
@@ -68,25 +71,31 @@ export function saveWorkshopFavorite(context: FavoriteActionContext): void {
     return;
   }
   const editingId = context.editingState.value;
-  favoriteRequest(context, editingId, name, workshopId)
-    .then(() => {
-      showToast(editingId ? 'Favorite updated.' : 'Favorite saved.', 'success');
-      context.reset();
-      return context.reload();
-    })
-    .catch(toastError('Save favorite failed.'));
+  withLoading(context.saveButton, () =>
+    favoriteRequest(context, editingId, name, workshopId)
+      .then(() => {
+        showToast(editingId ? 'Favorite updated.' : 'Favorite saved.', 'success');
+        // Anything typed meanwhile is a new entry and stays.
+        const unchanged =
+          inputValue(context.nameInput) === name && inputValue(context.idInput) === workshopId;
+        if (context.editingState.value === editingId) context.reset(!unchanged);
+        return context.reload();
+      })
+      .catch(toastError('Save favorite failed.'))
+  );
 }
 
-async function launchFavorite(context: FavoriteActionContext, workshopId: string): Promise<void> {
-  if (!(await showConfirm(`Load workshop favorite ${workshopId}?`))) return;
-  void sendPostRequest('/api/workshop-map', {
+async function launchFavorite(
+  context: FavoriteActionContext,
+  button: HTMLButtonElement,
+  name: string,
+  workshopId: string
+): Promise<void> {
+  if (!(await confirmAction(`Load ${name} (${workshopId}) on`, button))) return;
+  runAction(button, '/api/workshop-map', {
     server_id: context.serverId,
     workshop_id: workshopId,
-  })
-    .then((data) => {
-      showToast(data.message, 'success');
-    })
-    .catch(toastError('Workshop favorite launch failed.'));
+  });
 }
 
 function editFavorite(
@@ -99,23 +108,32 @@ function editFavorite(
   if (context.nameInput) context.nameInput.value = favoriteName;
   if (context.idInput) context.idInput.value = workshopId;
   if (context.saveButton) context.saveButton.textContent = 'Update';
+  if (context.cancelButton) context.cancelButton.hidden = false;
   context.nameInput?.focus();
 }
 
 async function deleteFavorite(
   context: FavoriteActionContext,
+  button: HTMLButtonElement,
   favoriteId: string,
-  workshopId: string
+  name: string
 ): Promise<void> {
-  if (!(await showConfirm(`Delete workshop favorite ${workshopId}?`))) return;
-  fetchJson<{ message: string }>(`/api/workshop-favorites/${context.serverId}/${favoriteId}`, {
-    method: 'DELETE',
-  })
-    .then((data) => {
-      showToast(data.message, 'success');
-      return context.reload();
-    })
-    .catch(toastError('Delete favorite failed.'));
+  if (!(await showConfirm(`Delete the favorite "${name}"?`, 'Delete'))) return;
+  withLoading(
+    button,
+    () =>
+      fetchJson<{ message: string }>(`/api/workshop-favorites/${context.serverId}/${favoriteId}`, {
+        method: 'DELETE',
+      })
+        .then((data) => {
+          showToast(data.message, 'success');
+          // The form must not go on editing a favorite that no longer exists.
+          if (String(context.editingState.value) === favoriteId) context.reset();
+          return context.reload();
+        })
+        .catch(toastError('Delete favorite failed.')),
+    'refreshWorkshopFavorites'
+  );
 }
 
 export async function handleFavoriteAction(
@@ -126,7 +144,7 @@ export async function handleFavoriteAction(
   if (!button) return;
   const { favoriteId = '', workshopId = '', favoriteName = '' } = button.dataset;
   if (button.dataset.favoriteAction === 'launch') {
-    await launchFavorite(context, workshopId);
+    await launchFavorite(context, button, favoriteName, workshopId);
     return;
   }
   if (button.dataset.favoriteAction === 'edit') {
@@ -134,5 +152,5 @@ export async function handleFavoriteAction(
     return;
   }
   if (button.dataset.favoriteAction === 'delete')
-    await deleteFavorite(context, favoriteId, workshopId);
+    await deleteFavorite(context, button, favoriteId, favoriteName);
 }

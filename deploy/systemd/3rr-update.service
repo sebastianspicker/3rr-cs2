@@ -2,6 +2,8 @@
 Description=3RR dedicated-server update
 After=network-online.target
 Wants=network-online.target
+# Name a unit of your own that reports a failed run.
+#OnFailure=
 
 [Service]
 Type=oneshot
@@ -19,10 +21,11 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 NoNewPrivileges=yes
-# Covers the build query, every SteamCMD update attempt, bounded systemctl
+# Covers every build query and SteamCMD update attempt, bounded systemctl
 # retries, restoration, retry sleeps, and additional host overhead. Recalculate
 # with the updater README formula whenever timeout or retry settings change; the
 # unit deadline wins.
-TimeoutStartSec=240min
-# Allows a timed-out systemctl call plus bounded start/status restoration retries.
-TimeoutStopSec=20min
+TimeoutStartSec=420min
+# Allows ending SteamCMD, a timed-out systemctl call, and bounded start/status
+# restoration retries.
+TimeoutStopSec=30min

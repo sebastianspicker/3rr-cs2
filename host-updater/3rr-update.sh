@@ -7,7 +7,7 @@
 #
 # Usage:
 #   Run as root (e.g., via cron) so no sudo prompts are needed.
-#   Configure the variables below to match your environment.
+#   Settings belong in 3rr-update.conf or the environment; see README.md.
 #   For testing only: ALLOW_NONROOT=1 (non-root users only), THREERR_TEST_MODE=1 with
 #   NO_SLEEP=1 (skip sleep between retries).
 
@@ -46,7 +46,8 @@ while [ $# -gt 0 ]; do
             echo "  --dry-run            Check for updates only; never stops, updates or starts"
             echo "                         the service"
             echo "  --status             Print whether an update is available, then exit."
-            echo "                         Read-only: takes no lock and never touches the service."
+            echo "                         Takes no lock and never touches the service; it still"
+            echo "                         writes to the log and asks SteamCMD, so it needs root."
             echo "                         Exit 0 = up to date, 10 = update available,"
             echo "                         any other non-zero = error or unknown"
             echo "  --config=FILE, -c    Load config from FILE (default: 3rr-update.conf"
@@ -59,11 +60,15 @@ while [ $# -gt 0 ]; do
             echo "  STEAMCMD             SteamCMD binary path        [/usr/games/steamcmd]"
             echo "  LOGFILE              Root-owned log file path    [/var/lib/3rr/update.log]"
             echo "  REQUIRED_SPACE       Min free disk space in KB   [30000000 (~30 GB)]"
-            echo "  MAX_ATTEMPTS         Attempts for stop/start/update [5]"
+            echo "  MAX_ATTEMPTS         Attempts for stop/start/query/update [5]"
             echo "  SLEEP_SECS           Seconds between retries     [5]"
             echo "  STEAMCMD_TIMEOUT_SECS Max seconds per SteamCMD run [1800]"
             echo "  SYSTEMCTL_TIMEOUT_SECS Max seconds per systemctl call [90]"
-            echo "  LOG_LEVEL            quiet or normal             [normal]"
+            echo "  CS2_APP_ID           Steam app to update         [730]"
+            echo "  LOCKDIR              Lock directory              [/run/3rr-update.lock]"
+            echo "  LOG_LEVEL            normal, or quiet: warnings, errors, the output"
+            echo "                         of failed SteamCMD calls and --status [normal]"
+            echo "  DRY_RUN              1 does the same as --dry-run [0]"
             echo ""
             echo "Examples:"
             echo "  sudo $0                     # check and apply updates"
@@ -172,6 +177,36 @@ source "$SCRIPT_DIR/lib/locking.sh"
 # shellcheck source=lib/operations.sh
 source "$SCRIPT_DIR/lib/operations.sh"
 
+#### Internal state ####
+CLEANUP_ENABLED=0
+TMP_STEAMCMD_OUTPUT=""
+STEAMCMD_OUTPUT_PENDING=0
+STEAMCMD_PID=""
+STEAMCMD_STARTING=0
+STEAM_COMMAND=()
+LOCK_PID_FILE=""
+LOCK_PID_TMP=""
+LOCK_META_FILE=""
+LOGFILE_READY=0
+SERVICE_STATE=""
+SERVICE_STOPPED_BY_UPDATER=0
+RESTORE_MARKER_SET=0
+STEAM_HOME=""
+REMOTE_BUILDID=""
+CLEANUP_RUNNING=0
+
+# Log lines keep reaching stdout while a command's output goes to a file.
+exec 3>&1
+LOG_FD=3
+
+trap cleanup EXIT
+trap 'handle_signal INT 130' INT
+trap 'handle_signal TERM 143' TERM
+trap 'handle_signal HUP 129' HUP
+# A closed pipe is handled where the log is written. A handler instead of "ignore", so
+# that child processes keep the default.
+trap ':' PIPE
+
 apply_defaults
 
 # Optional config file (same variable names as env); overrides defaults
@@ -208,7 +243,9 @@ if [ "$CONFIG_EXPLICIT" = "1" ]; then
         exit 1
     fi
 fi
-if [ -f "$CONFIG_FILE" ]; then
+# A dangling link would otherwise be skipped like a missing file.
+if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+    require_trusted_config_file
     load_config_file "$CONFIG_FILE"
     apply_defaults
 fi
@@ -222,29 +259,18 @@ if [ "$CLI_DRY_RUN_SET" = "1" ]; then
     DRY_RUN=1
 fi
 
-#### Internal state ####
-CLEANUP_ENABLED=0
-TMP_UPDATE_OUTPUT=""
-TMP_GET_REMOTE_BUILDID=""
-LOCK_PID_FILE=""
-LOCK_PID_TMP=""
-LOCK_META_FILE=""
-LOGFILE_READY=0
-SERVICE_STOPPED_BY_UPDATER=0
-STEAM_HOME=""
-CLEANUP_RUNNING=0
-
-trap cleanup EXIT
-trap 'trap - INT TERM HUP; log "WARNING: Received INT; stopping updater safely."; cleanup; trap - EXIT; exit 130' INT
-trap 'trap - INT TERM HUP; log "WARNING: Received TERM; stopping updater safely."; cleanup; trap - EXIT; exit 143' TERM
-trap 'trap - INT TERM HUP; log "WARNING: Received HUP; stopping updater safely."; cleanup; trap - EXIT; exit 129' HUP
-
 #### Main Execution Flow ####
 require_root
 require_steam_user
 validate_config
 ensure_logfile_writable
 warn_removed_config_keys
+if is_root_user; then
+    # util-linux
+    require_cmd runuser
+    require_cmd setsid
+    require_cmd flock
+fi
 require_cmd awk
 require_cmd df
 require_cmd ps
@@ -259,35 +285,45 @@ if [ ! -d "$CS2_DIR" ]; then
     exit_with_error "CS2 installation directory not found: $CS2_DIR. Set CS2_DIR in your config if CS2 is installed elsewhere."
 fi
 
+finish() {
+    log "=== Update process completed (${2:+$2, }$(($(date +%s) - UPDATE_START_TIME))s) ==="
+    exit "$1"
+}
+
 UPDATE_START_TIME=$(date +%s)
 log "=== Update process initiated ==="
+# Before anything is stopped: a full disk must not cost a restart.
+TMP_STEAMCMD_OUTPUT=$(mktemp "${TMPDIR:-/tmp}/cs2_steamcmd.XXXXXX") || exit_with_error "Failed to create a temporary file."
+
+QUERY_ATTEMPTS=1
 if [ "$STATUS_ONLY" != "1" ]; then
+    QUERY_ATTEMPTS="$MAX_ATTEMPTS"
+    require_known_service
     init_lock
+    adopt_interrupted_run
 fi
 
 BUILDID_BEFORE=$(read_buildid)
 log "Detected buildid before update: ${BUILDID_BEFORE:-unknown}"
 
-REMOTE_BUILDID=$(get_remote_buildid)
+get_remote_buildid "$QUERY_ATTEMPTS"
 log "Detected remote buildid: ${REMOTE_BUILDID:-unknown}"
 UPDATE_STATE=$(determine_update_state "$BUILDID_BEFORE" "$REMOTE_BUILDID")
 
 if [ "$STATUS_ONLY" = "1" ]; then
+    # The result is the point of this mode, so it appears at every log level.
     case "$UPDATE_STATE" in
         up-to-date)
-            log "Status: up-to-date (buildid $BUILDID_BEFORE)"
-            log "=== Update process completed (status only, $(($(date +%s) - UPDATE_START_TIME))s) ==="
-            exit 0
+            emit_log "Status: up-to-date (buildid $BUILDID_BEFORE)"
+            finish 0 "status only"
             ;;
         update-required)
-            log "Status: update available (local ${BUILDID_BEFORE:-unknown}, remote ${REMOTE_BUILDID:-unknown})"
-            log "=== Update process completed (status only, $(($(date +%s) - UPDATE_START_TIME))s) ==="
-            exit 10
+            emit_log "Status: update available (local $BUILDID_BEFORE, remote $REMOTE_BUILDID)"
+            finish 10 "status only"
             ;;
         *)
-            log "Status: unknown (local ${BUILDID_BEFORE:-unknown}, remote ${REMOTE_BUILDID:-unknown})"
-            log "=== Update process completed (status only, $(($(date +%s) - UPDATE_START_TIME))s) ==="
-            exit 1
+            emit_log "Status: unknown (local ${BUILDID_BEFORE:-unknown}, remote ${REMOTE_BUILDID:-unknown})"
+            finish 1 "status only"
             ;;
     esac
 fi
@@ -295,16 +331,17 @@ fi
 case "$UPDATE_STATE" in
     up-to-date)
         log "No update required (local buildid matches remote)."
-        log "=== Update process completed ($(($(date +%s) - UPDATE_START_TIME))s) ==="
-        exit 0
+        if [ "$SERVICE_STOPPED_BY_UPDATER" = "1" ]; then
+            start_service
+        fi
+        finish 0
         ;;
     update-required)
         log "Update required (local buildid differs from remote)."
         ;;
     *)
-        log "Unable to determine update requirement reliably; refusing to stop the service while remote status is unknown."
-        log "=== Update process completed ($(($(date +%s) - UPDATE_START_TIME))s) ==="
-        exit 1
+        log "ERROR: Cannot tell whether an update is needed (local build ${BUILDID_BEFORE:-unknown}, public build ${REMOTE_BUILDID:-unknown}); leaving the service as it is."
+        finish 1
         ;;
 esac
 
@@ -313,8 +350,7 @@ check_space
 
 if [ "$DRY_RUN" = "1" ]; then
     log "Dry run: skipping service stop, SteamCMD update, and service start."
-    log "=== Update process completed (dry run, $(($(date +%s) - UPDATE_START_TIME))s) ==="
-    exit 0
+    finish 0 "dry run"
 fi
 
 stop_service
@@ -323,7 +359,7 @@ run_update
 BUILDID_AFTER=$(read_buildid)
 log "Detected buildid after update: ${BUILDID_AFTER:-unknown}"
 
-# Only restore what this run stopped; a service that was already stopped on
+# Only restore what an updater run stopped; a service that was already stopped on
 # purpose stays stopped.
 if [ "$SERVICE_STOPPED_BY_UPDATER" = "1" ]; then
     start_service
@@ -332,21 +368,26 @@ else
 fi
 
 POST_UPDATE_STATE=$(determine_post_update_state "$BUILDID_BEFORE" "$REMOTE_BUILDID" "$BUILDID_AFTER")
+if [ "$POST_UPDATE_STATE" = "update-failed" ] && [ -n "$BUILDID_AFTER" ]; then
+    # Another build may have been published while this one was downloading. Without an
+    # answer, the build that was asked for still counts.
+    REQUESTED_BUILDID="$REMOTE_BUILDID"
+    get_remote_buildid 1
+    REMOTE_BUILDID="${REMOTE_BUILDID:-$REQUESTED_BUILDID}"
+    POST_UPDATE_STATE=$(determine_post_update_state "$BUILDID_BEFORE" "$REMOTE_BUILDID" "$BUILDID_AFTER")
+fi
 
 case "$POST_UPDATE_STATE" in
     update-applied)
-        log "Update applied successfully (before ${BUILDID_BEFORE:-unknown}, after ${BUILDID_AFTER:-unknown}, remote ${REMOTE_BUILDID:-unknown})."
-        log "=== Update process completed ($(($(date +%s) - UPDATE_START_TIME))s) ==="
-        exit 0
+        log "Update applied successfully (before $BUILDID_BEFORE, after $BUILDID_AFTER, remote ${REMOTE_BUILDID:-unknown})."
+        finish 0
         ;;
     no-change-after-update)
-        log "ERROR: SteamCMD exited successfully but buildid did not change after the update attempt (still ${BUILDID_AFTER:-unknown})."
-        log "=== Update process completed ($(($(date +%s) - UPDATE_START_TIME))s) ==="
-        exit 1
+        log "ERROR: SteamCMD exited successfully but buildid did not change after the update attempt (still $BUILDID_AFTER)."
+        finish 1
         ;;
     *)
-        log "ERROR: Update attempt did not converge to the expected build (before ${BUILDID_BEFORE:-unknown}, after ${BUILDID_AFTER:-unknown}, remote ${REMOTE_BUILDID:-unknown})."
-        log "=== Update process completed ($(($(date +%s) - UPDATE_START_TIME))s) ==="
-        exit 1
+        log "ERROR: Update attempt did not converge to the expected build (before $BUILDID_BEFORE, after ${BUILDID_AFTER:-unknown}, remote ${REMOTE_BUILDID:-unknown})."
+        finish 1
         ;;
 esac

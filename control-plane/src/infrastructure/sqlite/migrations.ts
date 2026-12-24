@@ -153,10 +153,15 @@ export function runMigrations(db: Database.Database): void {
   for (let version = currentVersion; version < MIGRATIONS.length; version += 1) {
     const migration = MIGRATIONS.at(version);
     if (!migration) throw new Error(`[db] Missing migration for schema version ${version + 1}`);
-    db.transaction((step: (typeof MIGRATIONS)[number]) => {
-      step(db);
-      db.pragma(`user_version = ${version + 1}`);
-    })(migration);
-    logger.info({ version: version + 1 }, '[db] Migration applied');
+    const applied = db
+      .transaction(() => {
+        // Another process on the same file may have applied this step while we waited.
+        if ((db.pragma('user_version', { simple: true }) as number) > version) return false;
+        migration(db);
+        db.pragma(`user_version = ${version + 1}`);
+        return true;
+      })
+      .immediate();
+    if (applied) logger.info({ version: version + 1 }, '[db] Migration applied');
   }
 }

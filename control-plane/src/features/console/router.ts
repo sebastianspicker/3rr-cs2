@@ -45,7 +45,8 @@ export function createConsoleRouter(
       }),
     ]);
     const errors: string[] = [];
-    let players: ParsedPlayer[] = [],
+    // null: the server did not answer, which is not the same as nobody playing.
+    let players: ParsedPlayer[] | null = null,
       observedAt: string | null = null,
       humans: number | null = null,
       bots: number | null = null,

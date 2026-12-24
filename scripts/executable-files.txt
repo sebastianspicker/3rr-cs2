@@ -2,7 +2,6 @@ control-plane/scripts/format.sh
 control-plane/scripts/lib/common.sh
 control-plane/scripts/validate.sh
 host-updater/3rr-update.sh
-host-updater/scripts/ci-install-tools.sh
 host-updater/scripts/fmt.sh
 host-updater/scripts/lint.sh
 host-updater/scripts/security.sh

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Validates repository deployment invariants without contacting a registry or host.
+# Validates a CS2 image reference and the deployment record without contacting a
+# registry. Operators run it on the host, so it needs Bash only; the Compose files are
+# checked by check-compose-files.rb.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
-SERVER_COMPOSE="${ROOT}/deploy/compose/server-runtime.compose.yaml"
-CONTROL_COMPOSE="${ROOT}/deploy/compose/control-plane.compose.yaml"
 DEPLOYMENT_DOC="${ROOT}/deploy/README.md"
 
 fail() {
@@ -23,8 +23,8 @@ validate_image() {
   if [[ "${image}" =~ [[:space:]] ]]; then
     fail "CS2_IMAGE must not contain whitespace"
   fi
-  if [[ ! "${image}" =~ ^(.+)@sha256:[0-9a-fA-F]{64}$ ]]; then
-    fail "CS2_IMAGE must be an immutable image reference ending in @sha256:<64 hex characters>"
+  if [[ ! "${image}" =~ ^(.+)@sha256:[0-9a-f]{64}$ ]]; then
+    fail "CS2_IMAGE must be an immutable image reference ending in @sha256:<64 lowercase hex characters>"
   fi
 
   reference="${BASH_REMATCH[1]}"
@@ -80,21 +80,7 @@ while (($# > 0)); do
   esac
 done
 
-[[ -f "${SERVER_COMPOSE}" ]] || fail "missing ${SERVER_COMPOSE}"
-[[ -f "${CONTROL_COMPOSE}" ]] || fail "missing ${CONTROL_COMPOSE}"
 [[ -f "${DEPLOYMENT_DOC}" ]] || fail "missing ${DEPLOYMENT_DOC}"
-
-# shellcheck disable=SC2016 # Match the literal Compose interpolation token.
-grep -Fq 'image: "${CS2_IMAGE:?' "${SERVER_COMPOSE}" || fail "server Compose must require CS2_IMAGE"
-if grep -Eq 'image:[[:space:]]+cm2network/cs2([[:space:]]|$)|\$\{CS2_IMAGE:-' "${SERVER_COMPOSE}"; then
-  fail "server Compose must not provide a floating or fallback CS2 image"
-fi
-
-grep -Fq '"--appendonly",' "${CONTROL_COMPOSE}" || fail "control-plane Compose must preserve its established Redis configuration"
-# shellcheck disable=SC2016 # Match the literal Compose interpolation token.
-grep -Fq '"${REDIS_PASSWORD:?' "${CONTROL_COMPOSE}" || fail "control-plane Compose must require a Redis password"
-grep -Fq 'panel-redis:' "${CONTROL_COMPOSE}" || fail "control-plane Compose must preserve its established Redis volume"
-
 for field in \
   repository_revision \
   previous_cs2_image_digest \

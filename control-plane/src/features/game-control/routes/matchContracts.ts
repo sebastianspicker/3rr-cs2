@@ -2,6 +2,12 @@
 import { z } from 'zod';
 import { RCON_USERID_RE, sanitizeBackupFileName } from '../../../integrations/rcon';
 
+/** JSON clients send numbers, forms send digits; both are accepted. */
+const integerField = (minimum: number, maximum: number) =>
+  z
+    .union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)])
+    .pipe(z.number().int().min(minimum).max(maximum));
+
 export const SetupGameBodySchema = z.object({
   game_type: z.string().min(1),
   game_mode: z.string().min(1),
@@ -13,10 +19,10 @@ export const WorkshopMapBodySchema = z.object({
   workshop_id: z.string().regex(/^\d{5,20}$/, 'workshop_id must be 5-20 digits'),
 });
 export const RestoreRoundBodySchema = z.object({
-  round_number: z.number().int().min(1).max(99),
+  round_number: integerField(1, 99),
 });
 export const MatchzyReadyRequiredBodySchema = z.object({
-  value: z.number().int().min(0).max(10),
+  value: integerField(0, 10),
 });
 export const MatchzyCoachBodySchema = z.object({ side: z.enum(['ct', 't']) });
 export const MatchFileBodySchema = z.object({
@@ -28,8 +34,12 @@ export const MatchFileBodySchema = z.object({
 });
 export const PlayerUserIdBodySchema = z.object({
   userid: z
-    .string()
-    .regex(RCON_USERID_RE, 'userid must be 1–5 digits (use `status` in RCON to find it)'),
+    .union([z.string(), z.number().transform(String)])
+    .pipe(
+      z
+        .string()
+        .regex(RCON_USERID_RE, 'userid must be 1–5 digits (use `status` in RCON to find it)')
+    ),
 });
 export const PlayerSteamId64BodySchema = z.object({
   steamid: z.string().regex(/^\d{17}$/, 'steamid must be exactly 17 digits (SteamID64)'),

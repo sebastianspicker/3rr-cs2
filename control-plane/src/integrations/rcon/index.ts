@@ -1,12 +1,16 @@
 /** Public entry point for the RCON integration; code outside this folder imports only from here. */
 export { createRconManager, RconManager } from './rcon';
 export {
+  connectFailureText,
   RconCancelledError,
+  RconConnectionError,
   RconDeadlineError,
   RconExecutionError,
   RconOverloadError,
+  RconTimeoutError,
 } from './rconErrors';
 export type {
+  RconConnectFailure,
   RconExecutionOptions,
   RconManagerOptions,
   RconObservation,
@@ -25,7 +29,6 @@ export {
   MAX_RCON_COMMAND_LEN,
   MAX_SAY_MESSAGE_LEN,
   MAX_TEAM_NAME_LEN,
-  RCON_BLOCKED_COMMANDS,
   RCON_BLOCKED_SUMMARY,
   isRconCommandAllowed,
   parseConVarValue,
@@ -34,9 +37,6 @@ export {
   sanitizeBackupFileName,
   sanitizeCfgName,
   sanitizeString,
+  unsupportedTextProblem,
 } from './rconCommandPolicy';
-export {
-  isValidServerHost,
-  isValidServerHostResolved,
-  serverHostRejection,
-} from './networkValidation';
+export { canonicalServerHost, resolveServerHost } from './networkValidation';

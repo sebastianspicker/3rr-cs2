@@ -1,5 +1,4 @@
 /** Shared RCON manager state and dependency contracts. */
-import type Rcon from 'rcon-srcds';
 
 export interface ServerRecord {
   id: number;
@@ -26,7 +25,17 @@ export interface ServerDetails {
   connected: boolean;
   authenticated: boolean;
   heartbeatInterval?: ReturnType<typeof setInterval>;
-  heartbeatFailures: number;
+}
+
+/** Why the last connection attempt failed. Only `auth_rejected` is an answer from the server. */
+export type RconConnectFailure = 'unreachable' | 'unresolved' | 'blocked' | 'auth_rejected';
+
+export interface RconConnectionInfo {
+  host: string;
+  port: number;
+  connected: boolean;
+  authenticated: boolean;
+  failure: RconConnectFailure | null;
 }
 
 export interface RconManagerOptions {
@@ -93,10 +102,6 @@ export interface RconShutdownSummary {
   closed: number;
   failed: number;
   results: RconDisconnectResult[];
-}
-
-export interface RconConnectionState {
-  connection?: Rcon;
 }
 
 export function emptyInitSummary(): RconInitSummary {

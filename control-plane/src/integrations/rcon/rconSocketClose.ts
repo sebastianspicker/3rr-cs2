@@ -1,15 +1,15 @@
 /** Stateless RCON socket closure helpers; callers retain authoritative ownership maps. */
-import type Rcon from 'rcon-srcds';
+import type { RconClient } from './rconClient';
 import { errorMessage, type RconDisconnectResult } from './rconTypes';
 
 interface CloseOptions {
   serverId: string;
-  conn: Rcon;
+  conn: RconClient;
   gracefulTimeoutMs: number;
   forceTimeoutMs: number;
 }
 
-function hasSocketMethods(conn: Rcon, methods: Array<'end' | 'destroy'>): boolean {
+function hasSocketMethods(conn: RconClient, methods: Array<'end' | 'destroy'>): boolean {
   const socket = conn.connection;
   return (
     typeof socket.once === 'function' &&
@@ -78,7 +78,7 @@ export function closeManagedRconSocket({
 
 export function destroyPendingRconSocket(
   serverId: string,
-  conn: Rcon,
+  conn: RconClient,
   forceTimeoutMs: number
 ): Promise<RconDisconnectResult> {
   if (!hasSocketMethods(conn, ['destroy'])) {

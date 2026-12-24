@@ -28,7 +28,7 @@
   max-width: var(--content-max);
 }
 .screenshot-tour-inner p {
-  color: var(--muted);
+  color: var(--text);
   font-size: 0.875rem;
 }
 .screenshot-tour-grid {
@@ -46,7 +46,7 @@
   width: 100%;
 }
 .screenshot-tour-grid figcaption {
-  color: var(--muted);
+  color: var(--text);
   font-size: 0.8125rem;
   margin-top: 6px;
 }

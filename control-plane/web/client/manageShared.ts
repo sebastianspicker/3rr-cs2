@@ -1,4 +1,6 @@
 /** Shared DOM, event, and response contracts for the management-page modules. */
+import { showConfirm } from './common';
+
 export interface LiveStatusResponse {
   hostname: string | null;
   map: string | null;
@@ -21,7 +23,8 @@ export interface PlayerRow {
 }
 
 export interface PlayersResponse {
-  players: PlayerRow[];
+  /** `null` when the server did not answer the player query. */
+  players: PlayerRow[] | null;
   humans: number | null;
   bots: number | null;
   max_players: number | null;
@@ -88,9 +91,24 @@ export function setMessage(id: string, message: string | null): void {
   node.textContent = message ?? '';
 }
 
-export function formatObserved(value: string | null): string {
-  if (!value) return '--';
-  const time = new Date(value);
-  if (Number.isNaN(time.getTime())) return '--';
-  return time.toLocaleTimeString();
+/** The button behind a click, or null for events without one. */
+export function buttonOf(event: Event): HTMLButtonElement | null {
+  return event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null;
+}
+
+/** Name and endpoint of the server this page controls. */
+export function serverLabel(): string {
+  const name = el('#manage-title')?.textContent?.trim();
+  const endpoint = el('#truth-rail-endpoint')?.textContent?.trim();
+  return endpoint ? `${name} (${endpoint})` : name || 'this server';
+}
+
+/** Asks before an action; the question names the server, the button names the action. */
+export function confirmAction(
+  question: string,
+  button: HTMLButtonElement | null,
+  note = ''
+): Promise<boolean> {
+  const label = button?.textContent?.trim() || 'Confirm';
+  return showConfirm([`${question} ${serverLabel()}?`, note].filter(Boolean).join(' '), label);
 }

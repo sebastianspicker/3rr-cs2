@@ -7,6 +7,7 @@ import type { RequestHandler } from 'express';
 import { parseServerId } from '../server-access/parseServerId';
 import logger from '../../infrastructure/logging';
 import {
+  connectFailureText,
   parseHostnameResponse,
   parseStatusResponse,
   parseVisibleMaxPlayers,
@@ -55,6 +56,10 @@ export function createStatusRouter(
       return;
     }
     const parsed = parseStatusResponse(result.value.value);
+    if (parsed.map === null && parsed.humans === null) {
+      data.errors.push('status unreadable');
+      return;
+    }
     data.map = parsed.map;
     data.humanCount = parsed.humans;
     data.botCount = parsed.bots;
@@ -72,7 +77,12 @@ export function createStatusRouter(
       unavailable(serverId, 'hostname', result.reason, data.errors);
       return;
     }
-    data.hostname = parseHostnameResponse(result.value.value, '');
+    const hostname = parseHostnameResponse(result.value.value, '');
+    if (!hostname) {
+      data.errors.push('hostname unreadable');
+      return;
+    }
+    data.hostname = hostname;
     data.successful += 1;
     data.observedAt = earliestObservedAt(data.observedAt, result.value.observedAt);
   };
@@ -86,7 +96,13 @@ export function createStatusRouter(
       unavailable(serverId, 'sv_visiblemaxplayers', result.reason, data.errors);
       return;
     }
-    data.maxPlayers = parseVisibleMaxPlayers(result.value.value) ?? data.maxPlayers;
+    const visible = parseVisibleMaxPlayers(result.value.value);
+    // An unset limit is reported as -1; the status answer then has the number.
+    if (visible !== null) data.maxPlayers = visible;
+    else if (!result.value.value.trim()) {
+      data.errors.push('sv_visiblemaxplayers unreadable');
+      return;
+    }
     data.successful += 1;
     data.observedAt = earliestObservedAt(data.observedAt, result.value.observedAt);
   };
@@ -116,19 +132,24 @@ export function createStatusRouter(
     return data;
   }
 
-  const connectionStatus = (
+  const observationStatus = (
+    data: StatusObservation,
     connection: ReturnType<typeof rcon.getConnectionInfo>
-  ): { connected: boolean; authenticated: boolean } => ({
-    connected: Boolean(connection?.connected),
-    authenticated: Boolean(connection?.authenticated),
-  });
-
-  const observationStatus = (data: StatusObservation) => ({
-    partial: data.successful > 0 && data.errors.length > 0,
-    complete: data.successful === 3,
-    observed_at: data.observedAt,
-    error: data.errors.length > 0 ? data.errors.join('; ') : null,
-  });
+  ) => {
+    const failure = connection?.failure ?? null;
+    // Without any answer, the reason for the missing connection says more than three commands.
+    const error =
+      failure && !data.successful ? connectFailureText(failure) : data.errors.join('; ');
+    return {
+      connected: Boolean(connection?.connected),
+      authenticated: Boolean(connection?.authenticated),
+      connection_error: failure,
+      partial: data.successful > 0 && data.errors.length > 0,
+      complete: data.successful === 3,
+      observed_at: data.observedAt,
+      error: error || null,
+    };
+  };
 
   router.get('/api/status/:server_id', isAuthenticated, async (req, res) => {
     const serverId = parseServerId(req.params.server_id);
@@ -153,8 +174,7 @@ export function createStatusRouter(
         humans: data.humanCount,
         bots: data.botCount,
         max_players: data.maxPlayers,
-        ...connectionStatus(rcon.getConnectionInfo(serverId)),
-        ...observationStatus(data),
+        ...observationStatus(data, rcon.getConnectionInfo(serverId)),
       });
     } catch (err) {
       logger.error({ err }, '[status] Error fetching status');

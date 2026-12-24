@@ -220,12 +220,6 @@ input[type='search']::-webkit-search-cancel-button {
   color: var(--muted);
 }
 
-.btn-secondary,
-.btn-info,
-.btn-outline-info {
-  background: var(--raised);
-}
-
 .btn-ghost {
   background: transparent;
   border-color: transparent;
@@ -237,15 +231,13 @@ input[type='search']::-webkit-search-cancel-button {
   border-color: var(--edge-raised);
 }
 
-.btn-danger,
-.btn-danger-outline {
+.btn-danger {
   background: var(--bad-bg);
   border-color: var(--edge-raised);
   color: var(--bad);
 }
 
-.btn-danger:hover,
-.btn-danger-outline:hover {
+.btn-danger:hover {
   background: color-mix(in srgb, var(--bad-bg) 85%, var(--bad));
   color: var(--text-strong);
 }
@@ -261,12 +253,14 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 /* Last value sent from this page: drawn as a request, never as an observation. */
-.btn-active,
 .btn[aria-pressed='true'] {
   color: var(--gold-ink);
 }
 
-.btn-active::after,
+.btn[aria-pressed='true']:hover {
+  background: var(--raised);
+}
+
 .btn[aria-pressed='true']::after {
   border: 1px dashed currentColor;
   content: '';
@@ -291,11 +285,6 @@ input[type='search']::-webkit-search-cancel-button {
   width: 14px;
 }
 
-.btn-primary.btn-loading::before {
-  border-color: var(--on-gold);
-  border-right-color: transparent;
-}
-
 .btn-grid {
   display: grid;
   gap: var(--s-2);
@@ -310,29 +299,74 @@ input[type='search']::-webkit-search-cancel-button {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.btn-grid.cols-5 {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
 .btn-grid > .btn {
   padding-inline: var(--s-2);
 }
 
-/* On/off pairs read as one VGUI radio strip. */
-.btn-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+/* Settings: a property sheet. The name reads on the left, the values that can be
+   sent form one joined strip on the right. */
+.setting {
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  justify-content: space-between;
+  min-height: 44px;
+  padding: var(--s-1) 0;
 }
 
-.btn-pair .btn {
-  padding-inline: var(--s-2);
+.setting:last-child {
+  border-bottom: 0;
 }
 
-.btn-pair .btn + .btn {
+.setting-name {
+  font-weight: 600;
+}
+
+.setting > small {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.segmented,
+.setting-choices {
+  display: flex;
+  margin-left: auto;
+}
+
+.segmented .btn {
+  min-width: 56px;
+}
+
+/* The next button would cover the edge of the focus ring. */
+.segmented .btn:focus-visible,
+#theme-radiogroup .btn:focus-visible {
+  z-index: 1;
+}
+
+.segmented .btn + .btn {
   border-left-color: var(--bevel-lo);
 }
 
+.setting-choices label {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: var(--s-2);
+  min-height: 32px;
+  padding-left: var(--s-4);
+}
+
+.setting-choices input {
+  accent-color: var(--gold);
+  height: 18px;
+  margin: 0;
+  width: 18px;
+}
+
 #theme-radiogroup {
+  display: grid;
   grid-template-columns: 1fr 1fr;
   max-width: 280px;
 }
@@ -358,8 +392,7 @@ input[type='search']::-webkit-search-cancel-button {
   border-left-color: var(--ok);
 }
 
-.alert-danger,
-.alert-disconnected {
+.alert-danger {
   background: var(--bad-bg);
   border-left-color: var(--bad);
 }
@@ -418,26 +451,6 @@ input[type='search']::-webkit-search-cancel-button {
 .badge-unknown::before {
   background: transparent;
   border: 1px solid currentColor;
-}
-
-.status-dot {
-  background: var(--muted);
-  display: inline-block;
-  flex: 0 0 auto;
-  height: 7px;
-  width: 7px;
-}
-
-.status-dot.online {
-  background: var(--ok);
-}
-
-.status-dot.offline {
-  background: var(--bad);
-}
-
-.status-dot.unknown {
-  background: var(--warn);
 }
 
 kbd {
